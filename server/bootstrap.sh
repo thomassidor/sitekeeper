@@ -1,0 +1,290 @@
+#!/bin/bash
+# sitekeeper bootstrap: brings an Ubuntu server into the state hostctl expects. Run as root, by the
+# owner (see `hostctl server bootstrap`). Safe to run again: every step checks before it changes.
+# Plain ASCII on purpose: it may be piped through PowerShell.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+log() { printf '\n== %s\n' "$*"; }
+die() { echo "bootstrap: $*" >&2; exit 1; }
+keys() { grep -v '^#' "$1" | grep -v '^$'; }
+
+[ "$(id -u)" = 0 ] || die "run this as root (or with sudo)"
+[ -s "$HERE/authorized_keys" ] || die "$HERE/authorized_keys is missing; copy the whole server/ folder"
+[ -n "$(keys "$HERE/authorized_keys" || true)" ] || die "$HERE/authorized_keys holds no key; add deploy's public key first"
+[ -x "$HERE/sbin/sitekeeper-caddy" ] || chmod +x "$HERE/sbin/sitekeeper-caddy"
+
+export DEBIAN_FRONTEND=noninteractive
+
+log "Packages"
+apt-get update -q
+apt-get install -y -q ufw unattended-upgrades bind9-dnsutils curl ca-certificates gnupg
+# Not used here, so less to patch and fewer root services: snapd (no snaps installed), open-vm-tools
+# (VMware's guest tools; Hetzner Cloud is KVM), multipath-tools (one plain virtual disk) and at
+# (a setuid binary and a daemon; nothing schedules jobs with it).
+# qemu-guest-agent stays: it's the agent for KVM, which Hetzner's image installs.
+unused=""
+for p in snapd open-vm-tools multipath-tools at; do
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" && unused="$unused $p"
+done
+[ -z "$unused" ] || apt-get purge -y -q $unused
+cat > /etc/apt/preferences.d/sitekeeper-no-snapd <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. Keeps snapd from coming back as a dependency.
+Package: snapd
+Pin: release a=*
+Pin-Priority: -10
+EOF
+if ! command -v caddy >/dev/null; then
+  # Caddy from its own repository (Ubuntu's is years behind).
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
+  chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -q
+  apt-get install -y -q caddy
+fi
+
+log "Hostname (the name in server.yaml)"
+NAME="$(sed -n 's/^name: *\([a-z0-9-]*\).*/\1/p' "$HERE/server.yaml")"
+[ -n "$NAME" ] || die "no name in $HERE/server.yaml"
+# cloud-init knows the name the server was created with; this keeps it from putting that back at boot.
+cat > /etc/cloud/cloud.cfg.d/99-sitekeeper.cfg <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+preserve_hostname: true
+EOF
+# /etc/hosts first, so the new name resolves (sudo looks it up) the moment it is set.
+if grep -q '^127\.0\.1\.1[[:space:]]' /etc/hosts; then
+  sed -i "s/^127\.0\.1\.1[[:space:]].*/127.0.1.1 $NAME/" /etc/hosts
+else
+  echo "127.0.1.1 $NAME" >> /etc/hosts
+fi
+[ "$(hostnamectl --static)" = "$NAME" ] || hostnamectl set-hostname "$NAME"
+hostnamectl --static
+
+log "Time zone (server.yaml's timezone, UTC if none; automatic reboots happen at 04:30 in it)"
+TZ_NAME="$(sed -n 's/^timezone: *\([A-Za-z0-9_+/-]*\).*/\1/p' "$HERE/server.yaml")"
+TZ_NAME="${TZ_NAME:-UTC}"
+[ -e "/usr/share/zoneinfo/$TZ_NAME" ] || die "unknown time zone \"$TZ_NAME\" in server.yaml"
+[ "$(timedatectl show -p Timezone --value)" = "$TZ_NAME" ] || timedatectl set-timezone "$TZ_NAME"
+
+log "Unattended upgrades: Ubuntu's security and regular updates and Caddy, with automatic reboots when needed"
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+cat > /etc/apt/apt.conf.d/52sitekeeper-unattended-upgrades <<'EOF'
+// Written by sitekeeper's bootstrap.sh; edit it there.
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+// Ubuntu's regular (non-security) updates too, so bug fixes don't pile up waiting for a person.
+// apt merges this list with 50unattended-upgrades' security origins. Phased updates still arrive
+// in their phase.
+Unattended-Upgrade::Allowed-Origins {
+  "${distro_id}:${distro_codename}-updates";
+};
+// Caddy faces the internet, so it updates itself too (Caddy's own repository).
+Unattended-Upgrade::Origins-Pattern {
+  "o=cloudsmith/caddy/stable,a=any-version";
+};
+// /etc/caddy/Caddyfile is a conffile that sitekeeper changed. Without this, unattended-upgrades
+// skips the caddy package rather than ask; with it, our file is kept and the package upgrades.
+Dpkg::Options {
+  "--force-confdef";
+  "--force-confold";
+};
+EOF
+# Ubuntu runs the upgrade at 06:00-07:00, so a reboot it needs would wait for 04:30 the next night.
+# Lists at 02:30-03:00 and the upgrade at 03:30-03:45 put the reboot on the same night. apt's own
+# stamps count calendar days, so these runs aren't skipped for being under 24 hours apart.
+install -d /etc/systemd/system/apt-daily.timer.d /etc/systemd/system/apt-daily-upgrade.timer.d
+cat > /etc/systemd/system/apt-daily.timer.d/10-sitekeeper.conf <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. Package lists, before the upgrade.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 02:30
+RandomizedDelaySec=30m
+EOF
+cat > /etc/systemd/system/apt-daily-upgrade.timer.d/10-sitekeeper.conf <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. Done before the 04:30 automatic reboot.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 03:30
+RandomizedDelaySec=15m
+EOF
+systemctl daemon-reload
+systemctl restart apt-daily.timer apt-daily-upgrade.timer
+systemctl enable --now unattended-upgrades >/dev/null
+
+log "Kernel network settings"
+# A server with one interface isn't a router: it never needs to send ICMP redirects. The kernel
+# sends them if "all" or the interface's own setting says so, hence the glob (systemd-sysctl applies
+# it to every interface, and again to any that appears later).
+cat > /etc/sysctl.d/60-sitekeeper-net.conf <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.*.send_redirects = 0
+EOF
+/usr/lib/systemd/systemd-sysctl /etc/sysctl.d/60-sitekeeper-net.conf
+for f in /proc/sys/net/ipv4/conf/*/send_redirects; do
+  [ "$(cat "$f")" = 0 ] || die "$f is still on"
+done
+
+log "Users: deploy (hostctl) and admin (you: sudo with a password)"
+id deploy >/dev/null 2>&1 || useradd -m -s /bin/bash deploy
+id admin >/dev/null 2>&1 || useradd -m -s /bin/bash admin
+usermod -aG sudo admin
+# deploy: commands only. `restrict` turns off port, agent and X11 forwarding and ~/.ssh/rc;
+# `pty` gives back a terminal for an interactive look.
+# admin: its own key (authorized_keys.admin) when there is one, so the key hostctl (and any agent
+# running it) uses can't log in as the user that has sudo.
+ADMIN_KEYS="$HERE/authorized_keys.admin"
+if [ ! -s "$ADMIN_KEYS" ] || [ -z "$(keys "$ADMIN_KEYS" || true)" ]; then
+  ADMIN_KEYS="$HERE/authorized_keys"
+  echo "WARNING: no key in authorized_keys.admin, so admin still shares deploy's key. Give admin its own."
+fi
+for u in deploy admin; do
+  install -d -m 700 -o "$u" -g "$u" "/home/$u/.ssh"
+  if [ "$u" = deploy ]; then keys "$HERE/authorized_keys" | sed 's/^/restrict,pty /'; else keys "$ADMIN_KEYS"; fi > "/home/$u/.ssh/authorized_keys.new"
+  install -m 600 -o "$u" -g "$u" "/home/$u/.ssh/authorized_keys.new" "/home/$u/.ssh/authorized_keys"
+  rm -f "/home/$u/.ssh/authorized_keys.new"
+done
+# admin needs a password for sudo, so a stolen SSH key alone can't become root.
+if ! passwd -S admin | awk '{exit !($2 == "P")}'; then
+  [ -t 0 ] || die "admin has no password yet. Run this with ssh -t so it can ask for one."
+  echo "Choose a sudo password for admin (you'll type it when running bootstrap later):"
+  passwd admin
+fi
+
+log "sudo: deploy may only reload Caddy and change it through sitekeeper-caddy"
+install -m 755 -o root -g root "$HERE/sbin/sitekeeper-caddy" /usr/local/sbin/sitekeeper-caddy
+cat > /etc/sudoers.d/deploy.new <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy, /usr/local/sbin/sitekeeper-caddy
+EOF
+visudo -cqf /etc/sudoers.d/deploy.new || die "sudoers file did not validate"
+install -m 440 -o root -g root /etc/sudoers.d/deploy.new /etc/sudoers.d/deploy
+rm -f /etc/sudoers.d/deploy.new
+
+log "Sites: /srv/sites/<domain>/{releases,current}"
+install -d -m 755 -o deploy -g deploy /srv/sites
+install -d -m 755 -o root -g root /etc/caddy/sites
+
+log "Caddy: one file per site, admin API on a socket only Caddy can use, a tighter service"
+# Larger UDP buffers for HTTP/3, so Caddy doesn't need CAP_NET_ADMIN to raise them itself.
+cat > /etc/sysctl.d/60-sitekeeper-quic.conf <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. UDP buffers for HTTP/3 (quic-go's advice).
+net.core.rmem_max = 7500000
+net.core.wmem_max = 7500000
+EOF
+sysctl -q -p /etc/sysctl.d/60-sitekeeper-quic.conf
+
+# The admin API on a Unix socket in /run/caddy (mode 0200, owner caddy) instead of 127.0.0.1:2019,
+# where every local user, and anyone with an SSH tunnel, could replace the whole config.
+# The global block comes first, so a site file can't bring its own global options.
+cat > /etc/caddy/Caddyfile.new <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. Sites are added with sitekeeper-caddy.
+{
+	admin unix//run/caddy/admin.sock
+}
+
+import /etc/caddy/sites/*.caddy
+EOF
+install -d -m 755 /etc/systemd/system/caddy.service.d
+cat > /etc/systemd/system/caddy.service.d/10-sitekeeper.conf.new <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. Tightens Caddy's packaged service.
+[Service]
+RuntimeDirectory=caddy
+RuntimeDirectoryMode=0750
+NoNewPrivileges=true
+AmbientCapabilities=
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ReadWritePaths=/var/lib/caddy -/var/log/caddy
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+EOF
+DROPIN=/etc/systemd/system/caddy.service.d/10-sitekeeper.conf
+if cmp -s /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile && cmp -s "$DROPIN.new" "$DROPIN"; then
+  rm -f /etc/caddy/Caddyfile.new "$DROPIN.new"
+  echo "unchanged"
+else
+  cp -a /etc/caddy/Caddyfile /etc/caddy/Caddyfile.previous
+  if [ -e "$DROPIN" ]; then cp -a "$DROPIN" "$DROPIN.previous"; else rm -f "$DROPIN.previous"; fi
+  put_back() {
+    mv /etc/caddy/Caddyfile.previous /etc/caddy/Caddyfile
+    if [ -e "$DROPIN.previous" ]; then mv "$DROPIN.previous" "$DROPIN"; else rm -f "$DROPIN"; fi
+    systemctl daemon-reload
+  }
+  mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+  mv "$DROPIN.new" "$DROPIN"
+  if ! out=$(runuser -u caddy -- env HOME=/var/lib/caddy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile 2>&1); then
+    echo "$out" | tail -n 20 >&2
+    put_back
+    die "the new Caddyfile did not validate; the old config is back and Caddy was not touched"
+  fi
+  # A restart, not a reload: the admin API moves and the service settings change (about a second
+  # without answers; certificates come from disk).
+  systemctl daemon-reload
+  if ! systemctl restart caddy || ! sleep 2 || ! systemctl is-active -q caddy \
+     || [ ! -S /run/caddy/admin.sock ] \
+     || ! curl -s -o /dev/null --max-time 10 http://127.0.0.1/; then
+    journalctl -u caddy -n 20 --no-pager >&2 || true
+    put_back
+    systemctl restart caddy
+    die "Caddy did not come back with the new settings; the old config is back and Caddy restarted with it"
+  fi
+  rm -f /etc/caddy/Caddyfile.previous "$DROPIN.previous"
+  echo "Caddy restarted: admin API on /run/caddy/admin.sock, service tightened"
+fi
+if curl -s -o /dev/null --max-time 3 http://127.0.0.1:2019/config/; then
+  die "something still answers on 127.0.0.1:2019"
+fi
+
+log "Firewall (ufw, alongside Hetzner's Cloud Firewall)"
+ufw allow OpenSSH >/dev/null
+ufw allow 80/tcp >/dev/null
+ufw allow 443 >/dev/null
+ufw --force enable >/dev/null
+
+log "SSH: keys only, no root, only deploy and admin, no X11 or agent forwarding"
+# 01- so these win over anything later in sshd_config.d and over sshd_config's own lines after
+# its Include (the first value sshd reads is used).
+cat > /etc/ssh/sshd_config.d/01-sitekeeper.conf.new <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AllowUsers deploy admin
+X11Forwarding no
+AllowAgentForwarding no
+EOF
+mv /etc/ssh/sshd_config.d/01-sitekeeper.conf.new /etc/ssh/sshd_config.d/01-sitekeeper.conf
+sshd -t || die "sshd config did not validate"
+systemctl try-reload-or-restart ssh
+
+log "What tonight's unattended upgrade would take (dry run, changes nothing)"
+unattended-upgrade --dry-run -v 2>&1 | grep -iE 'Allowed origins|caddy|conffile|Packages that will be upgraded' | cut -c1-300 || echo "(nothing to upgrade, or check /var/log/unattended-upgrades)"
+
+log "Upgrade schedule (lists, then the upgrade, then the 04:30 reboot if one is needed)"
+systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | head -3
+
+log "Done"
+echo "deploy and admin can log in with their keys; root can't."
+if [ -e /var/run/reboot-required ]; then
+  echo "A reboot is pending. It happens automatically at 04:30 ($TZ_NAME), or run: sudo reboot"
+fi

@@ -1,0 +1,6 @@
+# A domain that only redirects (no files, no deploys): every path goes to the same path at `to`.
+domain: example.net
+type: redirect
+to: https://example.com
+aliases: [www.example.net]
+live: false

@@ -1,0 +1,63 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { buildQuery, parseResponse } = require('../lib/dnswire');
+const whois = require('../lib/whois');
+
+// Builds a response to `query` with the given answer records (rdata already encoded).
+function respond(query, { flags = 0x8400, answers = [] } = {}) {
+  const buf = Buffer.from(query);
+  buf.writeUInt16BE(flags, 2);
+  buf.writeUInt16BE(answers.length, 6);
+  const parts = answers.map(({ type, ttl = 300, rdata }) => {
+    const head = Buffer.alloc(12);
+    head.writeUInt16BE(0xc00c, 0); // pointer to the question's name
+    head.writeUInt16BE(type, 2);
+    head.writeUInt16BE(1, 4);
+    head.writeUInt32BE(ttl, 6);
+    head.writeUInt16BE(rdata.length, 10);
+    return Buffer.concat([head, rdata]);
+  });
+  return Buffer.concat([buf, ...parts]);
+}
+
+test('query has the RD bit only when recursive', () => {
+  assert.strictEqual(buildQuery(1, 'example.com', 'A').readUInt16BE(2), 0x0100);
+  assert.strictEqual(buildQuery(1, 'example.com', 'A', { recursive: false }).readUInt16BE(2), 0);
+});
+
+test('parses A, AAAA, TXT, DS and the authoritative flag', () => {
+  const q = buildQuery(7, 'Example.com', 'A');
+  const aaaa = Buffer.from('20010db8000000000000000000000001', 'hex');
+  const txt = Buffer.concat([Buffer.from([5]), Buffer.from('hello'), Buffer.from([5]), Buffer.from('world')]);
+  const ds = Buffer.concat([Buffer.from([0x30, 0x39, 13, 2]), Buffer.from('abcd', 'hex')]);
+  const res = parseResponse(respond(q, {
+    answers: [
+      { type: 1, rdata: Buffer.from([203, 0, 113, 10]) },
+      { type: 28, rdata: aaaa },
+      { type: 16, rdata: txt },
+      { type: 43, rdata: ds },
+    ],
+  }));
+  assert.strictEqual(res.rcode, 'NOERROR');
+  assert.strictEqual(res.authoritative, true);
+  assert.deepStrictEqual(res.answer.map((r) => r.value), ['203.0.113.10', '2001:db8::1', '"hello" "world"', '12345 13 2 ABCD']);
+  assert.strictEqual(res.answer[0].name, 'example.com.');
+});
+
+test('a refused, non-authoritative answer is reported as such', () => {
+  const res = parseResponse(respond(buildQuery(9, 'example.com', 'NS', { recursive: false }), { flags: 0x8005 }));
+  assert.strictEqual(res.rcode, 'REFUSED');
+  assert.strictEqual(res.authoritative, false);
+});
+
+test('whois parses .dk and .com records', () => {
+  const dk = whois.parse('Domain: x.dk\nRegistered:           2026-05-05\nExpires:              2027-05-04\nRegistrar:            nordicway ApS\nDNSSEC:               Unsigned delegation\nStatus:               Active\nNameservers\nHostname:             ns1.nordicway.dk\nHostname:             ns2.nordicway.dk\n');
+  assert.strictEqual(dk.registrar, 'nordicway ApS');
+  assert.strictEqual(dk.expires, '2027-05-04');
+  assert.deepStrictEqual(dk.nameservers, ['ns1.nordicway.dk', 'ns2.nordicway.dk']);
+  const com = whois.parse('   Registrar: 1API GmbH\n   Registry Expiry Date: 2028-03-09T07:40:59Z\n   Domain Status: clientTransferProhibited https://icann.org\n   Name Server: NS3.NORDICWAY.DK\n   DNSSEC: unsigned\n');
+  assert.strictEqual(com.registrar, '1API GmbH');
+  assert.deepStrictEqual(com.status, ['clientTransferProhibited']);
+  assert.deepStrictEqual(com.nameservers, ['ns3.nordicway.dk']);
+});

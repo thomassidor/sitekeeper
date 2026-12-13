@@ -1,0 +1,67 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const bundle = require('../lib/bundle');
+
+const SERVER = path.join(__dirname, '..', 'server');
+const hasTar = spawnSync('tar', ['--version']).status === 0;
+const hasBash = spawnSync('bash', ['-c', 'true']).status === 0;
+
+function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'sk-bundle-')); }
+
+test('server/ packs small enough for one ssh command, with scripts executable', () => {
+  const { files, tar } = bundle.pack(SERVER);
+  const names = files.map((f) => f.name);
+  for (const n of ['bootstrap.sh', 'sbin/sitekeeper-caddy', 'authorized_keys', 'authorized_keys.admin', 'known_hosts', 'server.yaml']) assert.ok(names.includes(n), n);
+  assert.strictEqual(files.find((f) => f.name === 'bootstrap.sh').mode, 0o755);
+  assert.strictEqual(files.find((f) => f.name === 'sbin/sitekeeper-caddy').mode, 0o755);
+  assert.strictEqual(files.find((f) => f.name === 'authorized_keys').mode, 0o644);
+  const cmd = bundle.remoteCommand(tar);
+  assert.ok(cmd.length < 32000, `command is ${cmd.length} characters`);
+  assert.match(cmd, /^set -e; rm -rf sitekeeper-server; mkdir -m 700 sitekeeper-server; echo [A-Za-z0-9+/=]+ \| base64 -d \| tar -xzf - -C sitekeeper-server --no-same-owner; exec sudo bash sitekeeper-server\/bootstrap\.sh$/);
+});
+
+test('files with CR line endings are refused', () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, 'bootstrap.sh'), 'echo hi\r\n');
+  assert.throws(() => bundle.pack(d), /Windows line endings/);
+});
+
+test('an oversized bundle is refused', () => {
+  assert.throws(() => bundle.remoteCommand(Buffer.alloc(bundle.MAX_B64)), /over the/);
+});
+
+test('the bundle unpacks to the same bytes and modes', { skip: !hasTar && 'no tar' }, () => {
+  const out = tmp();
+  const { files, tar } = bundle.pack(SERVER);
+  const tgz = path.join(out, 'b.tgz');
+  fs.writeFileSync(tgz, tar);
+  const dest = path.join(out, 'x');
+  fs.mkdirSync(dest);
+  // cwd + relative names: Git Bash's tar reads "C:" as a remote host.
+  const r = spawnSync('tar', ['-xzf', 'b.tgz', '-C', 'x'], { cwd: out, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  for (const f of files) {
+    assert.ok(fs.readFileSync(path.join(dest, f.name)).equals(fs.readFileSync(path.join(SERVER, f.name))), f.name);
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(dest, f.name)).mode & 0o777, f.mode, f.name);
+  }
+});
+
+test('the remote command unpacks in bash (sudo stubbed out)', { skip: (!hasTar || !hasBash) && 'no bash or tar' }, () => {
+  const home = tmp();
+  const { tar } = bundle.pack(SERVER);
+  // Swap the final sudo for a check that bootstrap.sh arrived intact and executable.
+  // Git Bash can't set a mode on a Windows folder; the server can.
+  let cmd = bundle.remoteCommand(tar);
+  if (process.platform === 'win32') cmd = cmd.replace('mkdir -m 700', 'mkdir');
+  cmd = cmd.replace('exec sudo bash sitekeeper-server/bootstrap.sh', 'test -x sitekeeper-server/sbin/sitekeeper-caddy -o "$OS" = Windows_NT && bash -n sitekeeper-server/bootstrap.sh && echo unpacked');
+  // On stdin: Git Bash loses the pipes in a bash -c argument this long (the server's bash doesn't).
+  const r = spawnSync('bash', ['-s'], { cwd: home, input: cmd, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /unpacked/);
+  assert.ok(fs.existsSync(path.join(home, 'sitekeeper-server', 'authorized_keys.admin')));
+});

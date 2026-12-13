@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+'use strict';
+// hostctl: the one way to change the hosting platform this repo describes. See README.md.
+
+const path = require('node:path');
+const fs = require('node:fs');
+
+// Load .env without printing it. Existing environment variables win.
+const envFile = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+}
+
+function parseArgs(argv) {
+  const args = [];
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { args.push(a); continue; }
+    const [k, v] = a.slice(2).split('=');
+    if (v !== undefined) opts[k] = v;
+    else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare'].includes(k)) opts[k] = argv[++i];
+    else opts[k] = true;
+  }
+  return { args, opts };
+}
+
+const commands = {
+  dns: require('../lib/commands/dns'),
+  doctor: require('../lib/commands/doctor'),
+  whois: require('../lib/commands/whois'),
+  server: require('../lib/commands/server'),
+  status: (args, opts) => require('../lib/commands/server')(['status'], opts),
+  site: (a, o) => require('../lib/commands/site').site(a, o),
+  deploy: (a, o) => require('../lib/commands/site').deploy(a, o),
+  rollback: (a, o) => require('../lib/commands/site').rollback(a, o),
+  nordicway: require('../lib/commands/nordicway'),
+  health: require('../lib/commands/health'),
+};
+
+const HELP = `hostctl <command>
+
+  doctor                    check that every token in .env is set and works (read-only)
+
+  health [--quiet]          is everything all right: sites, certificates, domains, DNS, server, backups, NAS
+                            (read-only; exit code 1 if not; --quiet prints only what isn't)
+
+  dns import <zone> --project <name> [--from <export dir>] [--force]
+                            write dns/<zone>.yaml from a cPanel export (local only)
+  dns pull <zone> [--project <name>]
+  dns plan [zone]
+  dns apply <zone> [--mail] [--yes]
+  dns verify [zone] [--via local|server] [--against ns1,ns2]
+                            old vs new nameservers, authoritative answers only (all zones if none given)
+  dns lookup <name> [type] [--server host|ip] [--norec]
+  dns delegation <domain>   NS and DS records at the registry (the parent zone)
+  whois <domain> [--raw]
+
+  nordicway export [--out dir]   read-only export of a cPanel account to exports/nordicway/<date>/
+  server status | plan | apply [--yes]   the server at Hetzner vs server/server.yaml (backups, Cloud Firewall)
+  server bootstrap [--run]  print the commands you run to set up the server as root;
+                            --run does it in one login (as admin, in a terminal)
+  status                    same as server status
+  site add <domain>         write sites/<domain>/site.yaml (live: false)
+  site config <domain>      print the Caddy config site.yaml generates
+  site install <domain>     put that config on the server (shape-checked and validated there, then reloaded)
+  site remove <domain>
+  site check <domain> [--paths /,/a/] [--compare live|<url>]   fetch paths as served on the server
+  site releases <domain>
+  deploy <domain> --dir <build>   upload changed files as a new release and switch to it
+  rollback <domain> [--to <release>]
+`;
+
+(async () => {
+  const [cmd, ...rest] = process.argv.slice(2);
+  if (!cmd || cmd === 'help' || cmd === '--help') return console.log(HELP);
+  const run = commands[cmd];
+  if (!run) throw new Error(`Unknown command "${cmd}". Run: hostctl help`);
+  const { args, opts } = parseArgs(rest);
+  await run(args, opts);
+})().catch((e) => {
+  console.error(`hostctl: ${e.message}`);
+  process.exitCode = 1;
+});

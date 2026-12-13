@@ -1,0 +1,3 @@
+# Public key(s) for the admin user (you: sudo with a password). Keep this key separate from deploy's,
+# so whatever runs hostctl can't log in as the user with sudo.
+# Make one with: ssh-keygen -t ed25519 -f ~/.ssh/sitekeeper_admin, and paste its .pub below.

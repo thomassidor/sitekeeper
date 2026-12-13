@@ -1,0 +1,14 @@
+{
+  "name": "sitekeeper",
+  "private": true,
+  "description": "A small hosting platform kept in git: Hetzner DNS and one Hetzner server running Caddy, operated through hostctl",
+  "license": "MIT",
+  "bin": { "hostctl": "bin/hostctl" },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "yaml": "^2.6.0"
+  }
+}

@@ -1,0 +1,16 @@
+# Copy to sites/<domain>/site.yaml (or run `hostctl site add <domain>`). A static site, e.g. a
+# Vite build: hostctl deploy example.com --dir dist
+domain: example.com
+type: static
+live: false          # preview on the server's 127.0.0.1:8080 first; true puts it on the real address
+aliases: [www.example.com]
+spa: false
+cache:
+  - { paths: ["/assets/*"], value: "public, max-age=31536000, immutable" }
+  - { default: true, value: "no-cache" }
+headers:
+  Strict-Transport-Security: "max-age=31536000; includeSubDomains"
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy: "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"

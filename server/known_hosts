@@ -1,0 +1,3 @@
+# The server's SSH host keys: hostctl trusts only these. Fill in once, from the server's console or
+# after checking the fingerprints there (ssh-keyscan <ipv4> gives the lines, but checks nothing).
+# If the server is rebuilt, update this file deliberately; never turn the check off.

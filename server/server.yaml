@@ -1,0 +1,23 @@
+# The platform's one server, as hostctl wants it at Hetzner. `hostctl server plan` diffs this
+# against the API; `hostctl server apply --yes` makes it so. What runs *on* the server is
+# server/bootstrap.sh. Replace every value below with your own server's (`hostctl doctor` lists them).
+name: example-web            # at Hetzner, and the machine's hostname (bootstrap.sh sets it)
+id: 1                        # the server's id at Hetzner
+project: sites               # the Hetzner project it's in: its token is HETZNER_TOKEN_SITES in .env
+type: cx23
+location: hel1
+ipv4: 203.0.113.10
+ipv6: 2001:db8::1
+timezone: UTC                # bootstrap.sh sets it; automatic reboots happen at 04:30 in it
+backups: true                # Hetzner's daily images, 7 kept (costs 20% of the server price)
+protection: true             # Hetzner refuses to delete or rebuild the server until this is turned off. Guards against
+                             # accidents, not a stolen token: the same token can turn it off.
+
+firewall:
+  name: example-web
+  rules:
+    - { protocol: tcp,  port: "22",  description: ssh }
+    - { protocol: tcp,  port: "80",  description: http }
+    - { protocol: tcp,  port: "443", description: https }
+    - { protocol: udp,  port: "443", description: http3 }
+    - { protocol: icmp,              description: ping }

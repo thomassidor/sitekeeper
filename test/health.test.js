@@ -1,0 +1,129 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const h = require('../lib/health');
+
+const now = new Date('2026-12-11T12:00:00Z');
+const inDays = (n) => new Date(+now + n * 24 * 3600 * 1000).toISOString();
+const levels = (results) => results.map((r) => r.level);
+const problems = (results) => results.filter((r) => r.level !== 'ok').map((r) => `${r.level} ${r.text}`);
+
+test('a certificate is judged by the share of its life left', () => {
+  const level = (from, to) => h.cert('sites', 'x', { validFrom: inDays(from), validTo: inDays(to) }, now).level;
+  assert.strictEqual(level(-1, 89), 'ok');
+  assert.strictEqual(level(-60, 30), 'ok'); // renewal is only just due
+  assert.strictEqual(level(-70, 20), 'warn');
+  assert.strictEqual(level(-82, 8), 'fail');
+  assert.strictEqual(level(-91, -1), 'fail');
+  assert.strictEqual(level(-3, 3), 'ok'); // a six-day certificate halfway
+  assert.strictEqual(h.cert('sites', 'x', {}, now).level, 'warn');
+});
+
+test('a site must answer from the server, with the right page or redirect', () => {
+  const ip = ['192.0.2.1'];
+  const level = (expect, got) => h.siteAnswer('a.example', expect, { address: '192.0.2.1', ...got }, ip).level;
+  const page = { page: true };
+  const redirect = { redirect: 'https://b.example/' };
+  assert.strictEqual(level(page, { status: 200, bytes: 10 }), 'ok');
+  assert.strictEqual(level(page, { status: 200, bytes: 0 }), 'fail');
+  assert.strictEqual(level(page, { status: 404, bytes: 10 }), 'fail');
+  assert.strictEqual(level(page, { error: 'certificate has expired' }), 'fail');
+  assert.strictEqual(level(page, { status: 200, bytes: 10, address: '198.51.100.9' }), 'fail');
+  assert.strictEqual(level(redirect, { status: 301, location: 'https://b.example/' }), 'ok');
+  assert.strictEqual(level(redirect, { status: 301, location: 'https://evil.example/' }), 'fail');
+  assert.strictEqual(level(redirect, { status: 200, bytes: 10 }), 'fail');
+});
+
+test('a site\'s names: its own, and aliases that redirect to it', () => {
+  assert.deepStrictEqual(h.siteNames({ type: 'static', domain: 'a.example', aliases: ['www.a.example'] }), [
+    { host: 'a.example', expect: { page: true } },
+    { host: 'www.a.example', expect: { redirect: 'https://a.example/' } },
+  ]);
+  assert.deepStrictEqual(h.siteNames({ type: 'redirect', domain: 'b.example', to: 'https://a.example', aliases: ['www.b.example'] }), [
+    { host: 'b.example', expect: { redirect: 'https://a.example/' } },
+    { host: 'www.b.example', expect: { redirect: 'https://a.example/' } },
+  ]);
+});
+
+test('a domain: expiry, nameservers, DNSSEC, status and transfer lock', () => {
+  const ns = ['hydrogen.ns.hetzner.com.', 'helium.ns.hetzner.de.'];
+  const good = { expires: inDays(200), nameservers: ['helium.ns.hetzner.de', 'hydrogen.ns.hetzner.com'], dnssec: 'unsigned', status: ['clientTransferProhibited'] };
+  const check = (change, name = 'a.com') => levels(h.domain(name, { ...good, ...change }, ns, now));
+  assert.deepStrictEqual(check({}), ['ok']);
+  assert.deepStrictEqual(check({ dnssec: 'Unsigned delegation', status: ['Active'] }, 'a.dk'), ['ok']);
+  assert.deepStrictEqual(check({ expires: inDays(30) }), ['warn']);
+  assert.deepStrictEqual(check({ expires: inDays(5) }), ['fail']);
+  assert.deepStrictEqual(check({ expires: inDays(-5) }), ['fail']);
+  assert.deepStrictEqual(check({ expires: null }), ['warn']);
+  assert.deepStrictEqual(check({ nameservers: ['ns1.elsewhere.example'] }), ['ok', 'fail']);
+  assert.deepStrictEqual(check({ nameservers: [] }), ['ok', 'warn']);
+  assert.deepStrictEqual(check({ dnssec: 'signedDelegation' }), ['ok', 'fail']);
+  assert.deepStrictEqual(check({ status: ['clientTransferProhibited', 'clientHold'] }), ['ok', 'fail']);
+  assert.deepStrictEqual(check({ status: ['ok'] }), ['ok', 'warn']);
+});
+
+test('a missing or differing zone, and settings that differ at Hetzner', () => {
+  assert.strictEqual(h.zone('a.com', null, []).level, 'fail');
+  assert.strictEqual(h.zone('a.com', {}, [{}]).level, 'warn');
+  assert.strictEqual(h.zone('a.com', {}, []).level, 'ok');
+  assert.deepStrictEqual(levels(h.hetznerServer({ name: 's', status: 'running' }, [])), ['ok', 'ok']);
+  assert.deepStrictEqual(levels(h.hetznerServer({ name: 's', status: 'off' }, [{ op: 'enable_backup' }])), ['fail', 'warn']);
+});
+
+test('the newest finished backup of this server counts', () => {
+  const image = (d, change) => ({ type: 'backup', status: 'available', created: inDays(d), created_from: { id: 1 }, ...change });
+  const level = (...images) => h.backups(images, 1, now).level;
+  assert.strictEqual(level(image(-6), image(-0.5)), 'ok');
+  assert.strictEqual(level(image(-2)), 'warn');
+  assert.strictEqual(level(image(-5)), 'fail');
+  assert.strictEqual(level(), 'fail');
+  assert.strictEqual(level(image(-0.5, { status: 'creating' })), 'fail');
+  assert.strictEqual(level(image(-0.5, { created_from: { id: 2 } })), 'fail');
+});
+
+const SECONDS = 1796990000;
+const lines = {
+  now: SECONDS, disk: 7, inodes: 3, memory: 87, ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0',
+};
+const UNITS = ['caddy', 'ssh', 'ufw', 'unattended-upgrades', 'apt-daily-upgrade.timer'];
+const report = (change = {}, units = {}, failed = []) => [
+  ...Object.entries({ ...lines, ...change }).map(([k, v]) => `${k}\t${v}`),
+  ...UNITS.map((u) => `unit\t${u} ${units[u] || 'active'}`),
+  ...failed.map((u) => `failed\t${u}`),
+].join('\n');
+const inside = (...a) => problems(h.serverInside(h.serverFacts(report(...a))));
+
+test('a healthy server has no problems', () => {
+  assert.deepStrictEqual(inside(), []);
+  assert.deepStrictEqual(inside({ reboot: SECONDS - 3600 }), []); // tonight's
+});
+
+test('each server problem is reported once', () => {
+  const one = (found, start) => { assert.strictEqual(found.length, 1, found.join('\n')); assert.ok(found[0].startsWith(start), found[0]); };
+  one(inside({ disk: 85 }), 'warn disk');
+  one(inside({ disk: 95 }), 'fail disk');
+  one(inside({ inodes: 95 }), 'fail number of files');
+  one(inside({ memory: 4 }), 'warn memory');
+  one(inside({ ntp: 'no' }), 'warn the clock');
+  one(inside({ upgraded: SECONDS - 4 * 86400 }), 'warn automatic updates');
+  one(inside({ upgraded: SECONDS - 9 * 86400 }), 'fail automatic updates');
+  one(inside({ reboot: SECONDS - 3 * 86400 }), 'warn a reboot');
+  one(inside({ links: 'read1' }), 'fail 1 symlink');
+  one(inside({}, { caddy: 'failed' }, ['caddy.service']), 'fail caddy');
+  one(inside({}, {}, ['certbot.service']), 'warn failed on the server: certbot.service');
+});
+
+test('what couldn\'t be read is never reported as fine', () => {
+  for (const k of ['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links']) assert.strictEqual(inside({ [k]: '' }).length, 1, k);
+  assert.strictEqual(inside({ links: '0' }).length, 1); // find was refused
+  const nothing = h.serverInside(h.serverFacts(''));
+  assert.ok(nothing.length > 5);
+  assert.ok(nothing.every((r) => r.level === 'warn'));
+});
+
+test('ports at home: closed is fine, open or unknown isn\'t', () => {
+  const closed = h.HOME_PORTS.map((p) => `closed ${p}`).join('\n');
+  assert.strictEqual(h.homePorts(`ip 192.0.2.1\n${closed}\n`).level, 'ok');
+  assert.strictEqual(h.homePorts(`ip 192.0.2.1\n${closed.replace('closed 80', 'open 80')}\n`).level, 'warn');
+  assert.strictEqual(h.homePorts('ip \n').level, 'warn');
+});

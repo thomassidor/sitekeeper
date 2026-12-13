@@ -1,0 +1,139 @@
+#!/bin/bash
+# sitekeeper-caddy: the only way deploy changes Caddy's config (through sudo). Installed by bootstrap.sh.
+#
+#   sitekeeper-caddy install <domain> < site.caddy
+#   sitekeeper-caddy remove <domain>
+#   sitekeeper-caddy check <domain> < site.caddy      (shape check only; needs no root)
+#
+# A site file may hold only what hostctl generates from site.yaml (lib/sites.js): site blocks
+# for domain names, its own root under /srv/sites/<domain>/current, file_server, encode, headers
+# with plain values, cache matchers, redirects, the error handler and an access log to
+# /var/log/caddy/<domain>.access.log (exactly as hostctl writes it). No import, no other root,
+# no proxy, no placeholders but {uri}, {path} and {err.status_code}, no backslash or backtick:
+# this helper can't be used to read Caddy's private keys or reach its admin API. (deploy owns the
+# release folders, so a symlink put there by hand still could; `hostctl health` looks for symlinks.)
+#
+# Then it writes /etc/caddy/sites/<domain>.caddy, validates the whole config as the caddy user,
+# and reloads Caddy. If validation fails, the previous file is put back and Caddy is not touched.
+set -euo pipefail
+
+SITES=/etc/caddy/sites
+DOMAIN_RE='[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+'
+
+die() { echo "sitekeeper-caddy: $*" >&2; exit 1; }
+
+cmd=${1:-}
+domain=${2:-}
+[ $# -le 2 ] || die "too many arguments"
+[[ "$domain" =~ ^${DOMAIN_RE}$ ]] || die "not a domain: '$domain'"
+
+# The shape check: every line must be one hostctl could have written.
+check() {
+  local file=$1 n=0 seen=0 line ctx
+  local -a stack=()
+  local addr="(http://)?${DOMAIN_RE}(:8080)?"
+  local hname='[A-Za-z0-9-]+'
+  local hval='"[^"{}]*"'
+  local paths='[A-Za-z0-9_*./-]+( [A-Za-z0-9_*./-]+)*'
+  local root_line="root \\* /srv/sites/${domain//./\\.}/current"
+  local log_line="output file /var/log/caddy/${domain}.access.log {"
+  # The check below reads one line at a time, but Caddy reads quoted strings across lines: inside
+  # one, \" doesn't end it, so `header X "a\"` would carry Caddy on into the next lines, and its
+  # blocks and directives would no longer be the ones checked here (2026-12-10: a file that passed
+  # put `root "/var/lib/caddy"` at site level). ` is Caddy's other quote. So: printable ASCII, tab
+  # and line ends only, with no \ or ` anywhere. hostctl never writes them. wc -c, because $(...)
+  # would drop a NUL byte.
+  if [ "$(LC_ALL=C tr -d '\11\12\15\40-\133\135-\137\141-\176' < "$file" | head -c 1 | wc -c)" -ne 0 ]; then
+    die "only printable ASCII, tabs and newlines are allowed, and no backslash or backtick"
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -z "$line" ] && continue
+    [[ "$line" == \#* ]] && continue
+    seen=$((seen + 1))
+    if [ ${#stack[@]} -eq 0 ]; then ctx=top; else ctx=${stack[${#stack[@]}-1]}; fi
+    if [ "$line" = "}" ]; then
+      [ "$ctx" != top ] || die "line $n: } without a block"
+      unset 'stack[${#stack[@]}-1]'
+      continue
+    fi
+    case "$ctx" in
+      top)
+        [[ "$line" =~ ^${addr}(,\ ${addr})*\ \{$ ]] || die "line $n: expected a site block for domain names: $line"
+        stack+=(site) ;;
+      site)
+        if [[ "$line" == "bind 127.0.0.1" || "$line" == "encode zstd gzip" || "$line" == "file_server" \
+           || "$line" == "try_files {path} /index.html" || "$line" == "header -Server" ]]; then :
+        elif [[ "$line" =~ ^${root_line}$ ]]; then :
+        elif [[ "$line" =~ ^redir\ https?://${DOMAIN_RE}(:8080)?\{uri\}\ permanent$ ]]; then :
+        elif [[ "$line" =~ ^header\ (@[a-z0-9]+\ )?${hname}\ ${hval}$ ]]; then :
+        elif [[ "$line" =~ ^@[a-z0-9]+\ (not\ )?path\ ${paths}$ ]]; then :
+        elif [ "$line" = "header {" ]; then stack+=(header)
+        elif [[ "$line" =~ ^@[a-z0-9]+\ \{$ ]]; then stack+=(matcher)
+        elif [ "$line" = "handle_errors {" ]; then stack+=(errors)
+        elif [ "$line" = "log {" ]; then stack+=(log)
+        else die "line $n: not allowed in a site block: $line"; fi ;;
+      log)
+        [ "$line" = "$log_line" ] || die "line $n: a site logs only to /var/log/caddy/$domain.access.log: $line"
+        stack+=(logfile) ;;
+      logfile)
+        [[ "$line" =~ ^(roll_size\ [0-9]+MiB|roll_keep\ [0-9]+|roll_keep_for\ [0-9]+d)$ ]] || die "line $n: not allowed in a log file block: $line" ;;
+      header)
+        [[ "$line" =~ ^${hname}\ ${hval}$ || "$line" =~ ^-${hname}$ ]] || die "line $n: not allowed in a header block: $line" ;;
+      matcher)
+        [[ "$line" =~ ^(not\ )?path\ ${paths}$ ]] || die "line $n: not allowed in a matcher: $line" ;;
+      errors)
+        if [ "$line" = "header {" ]; then stack+=(header)
+        elif [ "$line" = 'respond "" {err.status_code}' ]; then :
+        else die "line $n: not allowed in handle_errors: $line"; fi ;;
+    esac
+  done < "$file"
+  [ ${#stack[@]} -eq 0 ] || die "a block is not closed"
+  [ "$seen" -gt 0 ] || die "empty config"
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+case "$cmd" in
+  check)
+    head -c 65536 > "$work/new"
+    check "$work/new"
+    echo "sitekeeper-caddy: $domain config has the expected shape"
+    exit 0 ;;
+  install|remove) ;;
+  *) die "usage: sitekeeper-caddy install|check <domain> < file | remove <domain>" ;;
+esac
+
+target="$SITES/$domain.caddy"
+# Remember the current state, so a failed validation can put it back.
+[ -e "$target" ] && cp -a "$target" "$work/previous"
+restore() {
+  if [ -e "$work/previous" ]; then cp -a "$work/previous" "$target"; else rm -f "$target"; fi
+  return 0
+}
+
+case "$cmd" in
+  install)
+    head -c 65536 > "$work/new"
+    [ -s "$work/new" ] || die "empty config on stdin"
+    check "$work/new"
+    install -m 644 -o root -g root "$work/new" "$target"
+    ;;
+  remove)
+    [ -e "$target" ] || die "$target does not exist"
+    rm -f "$target"
+    ;;
+esac
+
+if ! out=$(runuser -u caddy -- env HOME=/var/lib/caddy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile 2>&1); then
+  restore
+  echo "$out" | tail -n 20 >&2
+  die "the config did not validate; nothing changed"
+fi
+
+systemctl reload caddy
+echo "sitekeeper-caddy: $cmd $domain done, Caddy reloaded"

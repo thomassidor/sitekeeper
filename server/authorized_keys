@@ -1,0 +1,3 @@
+# Public key(s) for the deploy user, which hostctl logs in as. One per line; bootstrap.sh adds
+# `restrict,pty` to each. Make one with: ssh-keygen -t ed25519 -f ~/.ssh/sitekeeper_deploy
+# and paste ~/.ssh/sitekeeper_deploy.pub below.

@@ -1,0 +1,79 @@
+'use strict';
+// server/sbin/sitekeeper-caddy refuses any site config hostctl wouldn't write. These run its
+// `check` (no root needed) on what lib/sites.js generates, and on configs it must refuse.
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { validate, caddyConfig, listSites, loadSite } = require('../lib/sites');
+
+const HELPER = path.join(__dirname, '..', 'server', 'sbin', 'sitekeeper-caddy');
+// Git Bash on Windows, bash elsewhere. Skipped where there's none.
+const hasBash = spawnSync('bash', ['-c', 'true']).status === 0;
+const check = (domain, config) => spawnSync('bash', [HELPER, 'check', domain], { input: config, encoding: 'utf8' });
+
+test('every site hostctl knows passes, live and in preview', { skip: !hasBash && 'no bash' }, () => {
+  for (const d of listSites()) {
+    for (const live of [true, false]) {
+      const site = { ...loadSite(d), live };
+      const r = check(d, caddyConfig(site));
+      assert.strictEqual(r.status, 0, `${d} live=${live}: ${r.stderr}`);
+    }
+  }
+  const spa = validate({ domain: 'example.com', type: 'static', spa: true, aliases: ['www.example.com'], cache: [{ paths: ['/a/*'], value: 'x' }, { default: true, value: 'no-cache' }], headers: { 'X-A': 'b' } }, 'example.com');
+  assert.strictEqual(check('example.com', caddyConfig(spa)).status, 0);
+});
+
+test('configs that reach beyond the site are refused', { skip: !hasBash && 'no bash' }, () => {
+  const bad = [
+    'example.com {\n\troot * /var/lib/caddy\n\tfile_server\n}\n',
+    'example.com {\n\troot * /srv/sites/other.com/current\n}\n',
+    'example.com {\n\treverse_proxy unix//run/caddy/admin.sock\n}\n',
+    '{\n\tadmin 0.0.0.0:2019\n}\n',
+    'import /etc/passwd\n',
+    'example.com {\n\theader X-Leak "{file./var/lib/caddy/key}"\n}\n',
+    'example.com {\n\theader {\n\t\tX-Leak {env.HOME}\n\t}\n}\n',
+    'example.com, :80 {\n}\n',
+    'example.com {\n\tfile_server\n',
+    '# nothing\n',
+    // Access logs: only the site's own file, only the roll settings hostctl writes.
+    'example.com {\n\tlog {\n\t\toutput file /var/log/caddy/other.com.access.log {\n\t\t}\n\t}\n}\n',
+    'example.com {\n\tlog {\n\t\toutput file /etc/cron.d/x {\n\t\t}\n\t}\n}\n',
+    'example.com {\n\tlog {\n\t\toutput stderr\n\t}\n}\n',
+    'example.com {\n\tlog {\n\t\toutput file /var/log/caddy/example.com.access.log {\n\t\t\tmode 0666\n\t\t}\n\t}\n}\n',
+    'example.com {\n\tlog {\n\t\tformat console\n\t}\n}\n',
+  ];
+  for (const b of bad) assert.notStrictEqual(check('example.com', b).status, 0, `accepted:\n${b}`);
+  assert.notStrictEqual(check('../etc', 'x\n').status, 0);
+});
+
+// Every line of this looks allowed on its own, but Caddy reads `\"` as part of the quoted string,
+// so for Caddy the `header {` block never opens and `root "/var/lib/caddy"` is a site directive
+// (`caddy adapt` on the server: root /var/lib/caddy + file_server, 2026-12-10).
+const SMUGGLE = [
+  'example.com {', '\tfile_server', '\theader X "a\\"', '\theader {', '\t\tY "b\\"',
+  '\t\troot "/var/lib/caddy"', '\t\theader "x\\"', '\t}', '\theader X "d\\"', '}', '',
+].join('\n');
+
+test('escapes, other quotes and odd bytes are refused', { skip: !hasBash && 'no bash' }, () => {
+  const bad = [
+    SMUGGLE,
+    'example.com {\n\theader X "a\\b"\n}\n',
+    'example.com {\n\theader X "`a`"\n}\n',
+    '# a \\ in a comment\nexample.com {\n}\n',
+    'example.com {\n\tfile_server\u0000\n}\n',
+    'example.com {\n\theader X "æ"\n}\n',
+  ];
+  for (const b of bad) assert.notStrictEqual(check('example.com', b).status, 0, `accepted:\n${b}`);
+  // Tabs, CRLF line ends and plain punctuation in values still pass.
+  assert.strictEqual(check('example.com', 'example.com {\r\n\theader X "a; b=c, d/e (f)"\r\n}\r\n').status, 0);
+});
+
+test('hostctl refuses header and cache values the helper would refuse', () => {
+  const site = (extra) => ({ domain: 'example.com', type: 'static', ...extra });
+  for (const v of ['a\\"', '`x`', '{env.HOME}', 'a"b', 'line\nbreak', 'æ']) {
+    assert.throws(() => validate(site({ headers: { 'X-A': v } }), 'example.com'), /not allowed/, `header ${JSON.stringify(v)}`);
+    assert.throws(() => validate(site({ cache: [{ default: true, value: v }] }), 'example.com'), /not allowed/, `cache ${JSON.stringify(v)}`);
+  }
+  assert.doesNotThrow(() => validate(site({ headers: { 'X-A': 'max-age=31536000; includeSubDomains' } }), 'example.com'));
+});
