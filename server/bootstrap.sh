@@ -204,7 +204,9 @@ if [ -n "$DUO_USER" ]; then
   fi
   # The keys come from Duo's Admin Panel (Applications -> UNIX Application), typed here in a terminal:
   # they never pass through hostctl. Kept in duo.conf (root only); later runs keep them.
-  duo_get() { sed -n "s/^$1 *= *//p" "$DUO_CONF" 2>/dev/null | head -n 1; }
+  # Nothing saved yet on the first run: no file, so empty (and not a failed pipeline, which set -e
+  # and pipefail would turn into a silent exit before the keys are asked for).
+  duo_get() { [ -r "$DUO_CONF" ] || return 0; sed -n "s/^$1 *= *//p" "$DUO_CONF" | head -n 1; }
   DUO_IKEY="$(duo_get ikey)" DUO_SKEY="$(duo_get skey)" DUO_HOST="$(duo_get host)"
   if [ -z "$DUO_SKEY" ] && [ -t 0 ]; then
     echo "Duo isn't set up. From Duo's Admin Panel (Applications -> your UNIX Application), or Enter to skip:"

@@ -80,3 +80,17 @@ test('refused before asking Duo: no Duo keys or user, arguments, empty stdin, a 
   assert.match(held.stderr, /another run/);
   assert.ok(!fs.existsSync(path.join(d, 'duo-args')));
 });
+
+test('bootstrap.sh reads saved Duo keys without dying when there are none yet (first run)', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
+  const def = src.split('\n').find((l) => l.trim().startsWith('duo_get()'));
+  assert.ok(def, 'duo_get is in bootstrap.sh');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-duoget-'));
+  const script = (conf) => `set -euo pipefail\nDUO_CONF=${conf}\n${def}\nK="$(duo_get skey)"\necho "got:$K"\n`;
+  let r = spawnSync('bash', ['-c', script(path.join(d, 'missing.conf'))], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout, 'got:\n');
+  fs.writeFileSync(path.join(d, 'duo.conf'), '[duo]\nikey = DIX\nskey = abc\n');
+  r = spawnSync('bash', ['-c', script(path.join(d, 'duo.conf'))], { encoding: 'utf8' });
+  assert.strictEqual(r.stdout, 'got:abc\n');
+});
