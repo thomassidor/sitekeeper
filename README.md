@@ -1,39 +1,133 @@
-# sitekeeper
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+  <img src="docs/banner-light.svg" alt="sitekeeper: Hosting you can rebuild from git. DNS zones as YAML, one hardened Hetzner server running Caddy, and static sites deployed in atomic releases. All through hostctl." width="100%">
+</picture>
 
-A small hosting platform kept in git: DNS zones at Hetzner, one Hetzner Cloud server running [Caddy](https://caddyserver.com), and static sites on it. Everything is changed through one command-line tool, `hostctl`, so the repository can always rebuild the platform.
+Every change goes through one command-line tool, `hostctl`, so the repository always describes the whole platform. It's written to be operated by a coding agent such as Claude Code, with a person approving anything risky. It works just as well by hand.
 
-It's written to be operated by a coding agent such as Claude Code, with a person approving anything risky. [`CLAUDE.md`](CLAUDE.md) is the agent's operating manual. It works just as well by hand.
+**[Website](https://sitekeeper.thomassidor.com)** · **[Set one up](#set-one-up)** · **[The commands](#the-commands)** · **[`CLAUDE.md`](CLAUDE.md)**
+
+```console
+$ hostctl deploy example.com --dir dist
+example.com: 17 files locally; live release 2026-12-13T19-57-17Z
+  5 to upload, 0 to remove, 12 unchanged
+  Live: release 2026-12-13T20-02-20Z
+  Removed old releases: 2026-12-10T19-55-01Z
+```
 
 ## What it does
 
-- **DNS as YAML.** One file per zone in `dns/`. `hostctl dns plan` diffs it against Hetzner's DNS API, and `hostctl dns apply` pushes it. Mail records (MX, SPF, DKIM, DMARC) need an explicit `--mail`. `dns verify` compares the old and new nameservers' authoritative answers before you switch a domain over.
-- **A hardened server from a script.** `server/bootstrap.sh` brings a fresh Ubuntu server into shape. You run it, as root:
-  - users: a `deploy` user that only hostctl uses (key `restrict`ed, sudo limited to reloading Caddy), and an `admin` user with its own key and a sudo password
-  - SSH: keys only, root login off
-  - updates: unattended upgrades with automatic reboots, Caddy included
-  - firewall: ufw
-  - Caddy: its admin API on a Unix socket only Caddy can use, and a tightened systemd unit
+<table>
+<tr>
+<td width="50%" valign="top">
 
-  `hostctl server plan/apply` keeps the Hetzner side in line with `server/server.yaml`: name, backups, delete protection and Cloud Firewall.
-- **Static deploys without rsync.** `hostctl deploy <domain> --dir dist`:
-  - compares sha256 manifests and uploads only the changed files, with `tar` over `ssh`, into a new hardlinked release
-  - checks every file on the server, then switches a `current` symlink atomically
-  - keeps three releases; `hostctl rollback` switches back
-  - works from Windows as well as Linux
-- **Preview before going live.** A site with `live: false` is served only on the server's `127.0.0.1:8080`, next to the live site of the same name. `hostctl site check --compare live` compares the two.
-- **A constrained Caddy.** Site configs are generated from `sites/<domain>/site.yaml`. They're installed through `sitekeeper-caddy`, a root helper that accepts only files shaped the way hostctl generates them, then validates the config and reloads Caddy.
-- **One health check.** `hostctl health` checks every live site and certificate, domain expiry and delegation, DNS drift, the server (updates, pending reboots, services, stray symlinks) and Hetzner backups. It optionally checks a Synology NAS too, whose names are CNAMEs to `*.synology.me`.
-- **Extras:**
-  - `hostctl nordicway export` takes a read-only export of a cPanel account, and `dns import` turns its zones into YAML, for moving off shared hosting
-  - `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home
+### DNS as YAML
 
-## Requirements
+One file per zone in `dns/`. `dns plan` diffs it against Hetzner's DNS API, `dns apply` pushes it. Mail records (MX, SPF, DKIM, DMARC) need an explicit `--mail`. `dns verify` compares the old and new nameservers' authoritative answers before you switch a domain over.
 
-- Node.js 20+ (one dependency: `yaml`), plus `ssh` and `tar` on your PC. Windows (PowerShell or Git Bash) and Linux both work.
-- A Hetzner Cloud account, with one API token per project. Keeping a home domain in its own project limits what its token can touch.
-- An Ubuntu server at Hetzner. It was developed on Ubuntu 26.04.
+</td>
+<td width="50%" valign="top">
 
-## Setup
+### A server from a script
+
+`server/bootstrap.sh` brings a fresh Ubuntu server into shape: keys-only SSH, root login off, a restricted `deploy` user, an `admin` user with its own key and a sudo password, unattended upgrades with automatic reboots (Caddy included), ufw and a tightened Caddy. `hostctl server plan|apply` keeps the Hetzner side (name, backups, delete protection, Cloud Firewall) in line with `server/server.yaml`.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Deploys without rsync
+
+sha256 manifests decide what changed. Only those files go up, with `tar` over `ssh`, into a hardlinked release. Every file is checked on the server, then a `current` symlink switches atomically. Three releases are kept, and `hostctl rollback` switches back. Works from Windows as well as Linux.
+
+</td>
+<td valign="top">
+
+### Preview first
+
+A site with `live: false` is served only on the server's `127.0.0.1:8080`, next to the live site of the same name. `site check --compare live` compares the two before you switch.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### A constrained Caddy
+
+Site configs are generated from `sites/<domain>/site.yaml` and installed by `sitekeeper-caddy`, a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads. Caddy's admin API is a Unix socket only Caddy can use.
+
+</td>
+<td valign="top">
+
+### One health check
+
+`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, stray symlinks and backups. Exit code 1 if anything is off. It can check a Synology NAS too.
+
+</td>
+</tr>
+</table>
+
+Extras: `hostctl nordicway export` takes a read-only export of a cPanel account and `dns import` turns its zones into YAML, for moving off shared hosting. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
+
+## A zone is a file
+
+Records live next to the code that pushes them, with comments that say why they're there. A change is a diff you can read before it reaches the nameservers.
+
+```yaml
+# dns/example.com.yaml
+zone: example.com
+project: sites
+ttl: 3600
+records:
+  # Docs, on the same server.
+  - name: docs
+    type: CNAME
+    values: [example.com.]
+  - name: "@"
+    type: MX
+    values: ["10 mail.example.net."]
+```
+
+```console
+$ hostctl dns plan example.com
+example.com: 1 change(s)
+  + docs CNAME ttl=zone ["example.com."]
+$ hostctl dns apply example.com --yes
+example.com: 1 change(s)
+  + docs CNAME ttl=zone ["example.com."]
+  done + docs CNAME ttl=zone ["example.com."]
+```
+
+## Made for an agent, with a person in charge
+
+[`CLAUDE.md`](CLAUDE.md) is the agent's operating manual: how the platform is built, and the rules for changing it.
+
+- 🟠 **Everything through hostctl.** No changes by hand on the server, in DNS or in Caddy. If the tool can't do something, it's extended in the repo first.
+- 🟠 **Plan before apply.** DNS changes are shown as a plan, and mail records are applied only after an explicit approval.
+- 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the Caddy helper. Host keys are pinned in the repo.
+- 🟠 **The person keeps the keys.** Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.
+
+## The commands
+
+Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar`. Windows (PowerShell or Git Bash) and Linux both work.
+
+| Command | What it does |
+|---|---|
+| `hostctl dns plan\|apply\|verify [zone]` | Diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over. |
+| `hostctl server plan\|apply\|bootstrap` | Keep backups, protection and the Cloud Firewall in line with `server.yaml`; print the commands that (re)run the bootstrap as root. |
+| `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
+| `hostctl deploy <domain> --dir <build>` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. |
+| `hostctl rollback <domain>` | Switch back to the release before. |
+| `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
+
+Run `bin/hostctl help` for every command. From PowerShell, use `bin\hostctl`.
+
+## Set one up
+
+You need a Hetzner Cloud account with one API token per project (keeping a home domain in its own project limits what its token can touch), and an Ubuntu server at Hetzner. It was developed on Ubuntu 26.04.
+
+**1 · Clone and check**
 
 ```
 npm install
@@ -42,14 +136,11 @@ cp .env.example .env               # add your Hetzner token(s)
 bin/hostctl doctor                 # checks the tokens and lists your zones and servers
 ```
 
-1. Fill in `server/server.yaml` with your server's id, name, addresses and project.
-2. Make two SSH keys: `~/.ssh/sitekeeper_deploy` for hostctl and `~/.ssh/sitekeeper_admin` for you. Put their public halves in `server/authorized_keys` and `server/authorized_keys.admin`.
-3. Pin the server's host keys in `server/known_hosts`.
-4. Run `bin/hostctl server bootstrap` and follow the commands it prints. The first run goes in as root and turns root login off at the end.
-5. Add a zone: copy `examples/dns/example.com.yaml` to `dns/`, or run `hostctl dns pull <zone>` for one that's already at Hetzner. Then `hostctl dns plan` and `hostctl dns apply`.
-6. Add a site with `hostctl site add <domain>` (see `examples/sites/`), then `hostctl site install <domain>` and `hostctl deploy <domain> --dir <build>`. Set `live: true` and run `site install` again to put it on its real address.
+**2 · Describe the server.** Fill in `server/server.yaml` with your server's id, name, addresses and project. Make two SSH keys, `~/.ssh/sitekeeper_deploy` for hostctl and `~/.ssh/sitekeeper_admin` for you, and put their public halves in `server/authorized_keys` and `server/authorized_keys.admin`. Pin the server's host keys in `server/known_hosts`.
 
-Run `bin/hostctl help` for every command. From PowerShell, use `bin\hostctl`.
+**3 · Bootstrap it.** Run `bin/hostctl server bootstrap` and follow the commands it prints. The first run goes in as root and turns root login off at the end.
+
+**4 · Add zones and sites.** Copy `examples/dns/example.com.yaml` to `dns/`, or run `hostctl dns pull <zone>` for one that's already at Hetzner, then `dns plan` and `dns apply`. Add a site with `hostctl site add <domain>` (see `examples/sites/`), then `site install` and `deploy`. Set `live: true` and run `site install` again to put it on its real address.
 
 ## Layout
 
@@ -61,6 +152,7 @@ sites/                 your sites, one folder each with site.yaml
 server/                server.yaml, bootstrap.sh, the Caddy helper, SSH keys and pinned host keys
 nas/                   the Synology certificate script
 examples/              a zone and two sites to copy from
+docs/                  the mark and the README banners
 ```
 
 ## Status
