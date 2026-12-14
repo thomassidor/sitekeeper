@@ -55,7 +55,7 @@ A site with `live: false` is served only on the server's `127.0.0.1:8080`, next 
 
 ### A constrained Caddy
 
-Site configs are generated from `sites/<domain>/site.yaml` and installed by `sitekeeper-caddy`, a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads. Caddy's admin API is a Unix socket only Caddy can use.
+A site is static, an app, or a domain that only redirects, with aliases, cache rules, headers and 301s for old paths, all in `sites/<domain>/site.yaml`. Caddy configs are generated from it and installed by `sitekeeper-caddy`, a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads. Caddy's admin API is a Unix socket only Caddy can use.
 
 </td>
 <td valign="top">
