@@ -265,7 +265,7 @@ EOF
   SSH_USERS_EXTRA=" bootstrap"
 else
   rm -f /etc/sudoers.d/bootstrap /usr/local/sbin/sitekeeper-bootstrap
-  if id bootstrap >/dev/null 2>&1; then : > /home/bootstrap/.ssh/authorized_keys; fi
+  if [ -d /home/bootstrap/.ssh ]; then : > /home/bootstrap/.ssh/authorized_keys; fi
   SSH_USERS_EXTRA=""
 fi
 
