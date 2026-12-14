@@ -1,0 +1,5 @@
+# Optional (duo_user in server.yaml): public key(s) for the `bootstrap` user, so an agent can start
+# `hostctl server bootstrap --duo`. Each key can only start sitekeeper-bootstrap (bootstrap.sh adds the
+# forced command and `restrict`), which runs bootstrap.sh only after duo_user approves the run in Duo Mobile.
+# bootstrap.sh installs them only once Duo is set up. Make one on the machine the agent runs on with:
+# ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap, and paste its .pub below.

@@ -1,0 +1,57 @@
+#!/bin/bash
+# sitekeeper-bootstrap: runs bootstrap.sh for an agent, once the Duo user in server.yaml (duo_user)
+# approves the run in Duo Mobile.
+# Installed by bootstrap.sh (edit it in sitekeeper's server/sbin). The only thing the `bootstrap` user's
+# key can do (authorized_keys.bootstrap, a forced command): `sudo -n` this, with server/ packed as a
+# gzipped tar on stdin (lib/bundle.js, `hostctl server bootstrap --duo`).
+#
+# Order: read the bundle, show its fingerprint, ask Duo (a push to the duo_user's phone naming the same
+# fingerprint; denied, timed out or Duo unreachable all stop here), and only then unpack and run it.
+# Everything is in main(), so bash has read the whole file before bootstrap.sh replaces it.
+set -euo pipefail
+
+main() {
+  local conf=/etc/sitekeeper/duo.conf userfile=/etc/sitekeeper/duo.user dir=/root/sitekeeper-bootstrap log=/var/log/sitekeeper-bootstrap.log
+  local max=$((2 * 1024 * 1024)) duo_user fp size status
+  note() { printf '%s %s\n' "$(date -Is)" "$*" >> "$log"; }
+  die() { echo "sitekeeper-bootstrap: $*" >&2; note "${fp:-no run}: $*"; exit 1; }
+
+  [ "$(id -u)" = 0 ] || die "run it through sudo"
+  [ $# = 0 ] || die "takes no arguments (server/ comes on stdin)"
+  exec 9> /run/sitekeeper-bootstrap.lock
+  flock -n 9 || die "another run is waiting for approval or running"
+  grep -q '^skey *= *[^ ]' "$conf" 2>/dev/null || die "Duo isn't set up: run bootstrap from a terminal once, it asks for the keys"
+  command -v login_duo >/dev/null || die "login_duo is missing (duo-unix)"
+  duo_user=$(head -n 1 "$userfile" 2>/dev/null || true)
+  [[ "$duo_user" =~ ^[A-Za-z0-9._@-]+$ ]] || die "no Duo user in $userfile (duo_user in server.yaml)"
+
+  rm -rf "$dir"
+  install -d -m 700 "$dir"
+  head -c $((max + 1)) > "$dir/bundle.tgz"
+  size=$(stat -c %s "$dir/bundle.tgz")
+  [ "$size" -gt 0 ] || die "nothing on stdin"
+  [ "$size" -le "$max" ] || die "over $max bytes on stdin"
+  fp=$(sha256sum "$dir/bundle.tgz" | cut -c1-8)
+
+  echo "Run $fp ($size bytes): waiting for approval in Duo Mobile (about a minute)."
+  echo "Approve it only if the push names $fp."
+  note "$fp: $size bytes, asking Duo"
+  # Headless (stdin isn't a terminal), so login_duo sends a push at once. pushinfo puts the command,
+  # and with it the fingerprint, in the push. It runs the command only when approved; failmode=secure
+  # in the config turns "Duo unreachable" into a no.
+  if ! env -u SSH_ORIGINAL_COMMAND login_duo -c "$conf" -f "$duo_user" /bin/echo "sitekeeper bootstrap run $fp approved" < /dev/null; then
+    die "not approved in Duo (denied, timed out or Duo unreachable); nothing ran"
+  fi
+  note "$fp: approved"
+
+  install -d -m 700 "$dir/server"
+  tar -xzf "$dir/bundle.tgz" -C "$dir/server" --no-same-owner
+  [ -f "$dir/server/bootstrap.sh" ] || die "no bootstrap.sh in the bundle"
+  status=0
+  bash "$dir/server/bootstrap.sh" < /dev/null || status=$?
+  note "$fp: bootstrap.sh exit $status"
+  return "$status"
+}
+
+main "$@"
+exit

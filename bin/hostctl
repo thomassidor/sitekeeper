@@ -61,8 +61,9 @@ const HELP = `hostctl <command>
 
   nordicway export [--out dir]   read-only export of a cPanel account to exports/nordicway/<date>/
   server status | plan | apply [--yes]   the server at Hetzner vs server/server.yaml (backups, Cloud Firewall)
-  server bootstrap [--run]  print the commands you run to set up the server as root;
-                            --run does it in one login (as admin, in a terminal)
+  server bootstrap [--run | --duo]   print the commands you run to set up the server as root;
+                            --run does it in one login (as admin, in a terminal);
+                            --duo runs it with the bootstrap key once duo_user approves it in Duo Mobile (optional)
   status                    same as server status
   site add <domain>         write sites/<domain>/site.yaml (live: false)
   site config <domain>      print the Caddy config site.yaml generates

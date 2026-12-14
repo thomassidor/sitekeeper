@@ -86,6 +86,9 @@ Unattended-Upgrade::Allowed-Origins {
 // Caddy faces the internet, so it updates itself too (Caddy's own repository).
 Unattended-Upgrade::Origins-Pattern {
   "o=cloudsmith/caddy/stable,a=any-version";
+  // duo-unix (sitekeeper-bootstrap's login_duo, when duo_user is set) from Duo's repository, whose Release
+  // file names no origin.
+  "site=pkg.duosecurity.com";
 };
 // /etc/caddy/Caddyfile is a conffile that sitekeeper changed. Without this, unattended-upgrades
 // skips the caddy package rather than ask; with it, our file is kept and the package upgrades.
@@ -165,6 +168,98 @@ EOF
 visudo -cqf /etc/sudoers.d/deploy.new || die "sudoers file did not validate"
 install -m 440 -o root -g root /etc/sudoers.d/deploy.new /etc/sudoers.d/deploy
 rm -f /etc/sudoers.d/deploy.new
+
+log "Duo (optional, duo_user in server.yaml): bootstrap runs an agent starts wait for approval in Duo Mobile"
+# On: a `bootstrap` user whose keys (authorized_keys.bootstrap) can only `sudo -n sitekeeper-bootstrap`,
+# which shows the run's fingerprint and runs bootstrap.sh only after duo_user approves a push naming it.
+# Off (no duo_user): that user gets no keys and no sudo, and the Duo keys are deleted. Nothing else uses
+# Duo: no PAM module, no ForceCommand, and /etc/duo stays as the package has it.
+DUO_USER="$(sed -n 's/^duo_user: *\([A-Za-z0-9._@-]*\).*/\1/p' "$HERE/server.yaml")"
+DUO_CONF=/etc/sitekeeper/duo.conf
+DUO_ON=no
+install -d -m 755 -o root -g root /etc/sitekeeper
+if [ -n "$DUO_USER" ]; then
+  # Duo's own repository, its signing key pinned by fingerprint.
+  DUO_KEY_FPR=D8EC4E2058401AE5578C4B3F4B44CE3DFF696172
+  DUO_KEYRING=/usr/share/keyrings/duo-archive-keyring.gpg
+  if ! gpg --show-keys --with-colons "$DUO_KEYRING" 2>/dev/null | grep -q "^fpr:::::::::$DUO_KEY_FPR:"; then
+    curl -fsSL https://duo.com/DUO-GPG-PUBLIC-KEY.asc | gpg --dearmor --yes -o "$DUO_KEYRING.new"
+    gpg --show-keys --with-colons "$DUO_KEYRING.new" | grep -q "^fpr:::::::::$DUO_KEY_FPR:" || die "Duo's signing key isn't $DUO_KEY_FPR"
+    chmod 644 "$DUO_KEYRING.new"
+    mv "$DUO_KEYRING.new" "$DUO_KEYRING"
+  fi
+  CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+  echo "deb [arch=amd64 signed-by=$DUO_KEYRING] https://pkg.duosecurity.com/Ubuntu $CODENAME main" > /etc/apt/sources.list.d/duosecurity.list
+  if ! command -v login_duo >/dev/null; then
+    apt-get update -q
+    apt-get install -y -q duo-unix
+  fi
+  # The keys come from Duo's Admin Panel (Applications -> UNIX Application), typed here in a terminal:
+  # they never pass through hostctl. Kept in duo.conf (root only); later runs keep them.
+  duo_get() { sed -n "s/^$1 *= *//p" "$DUO_CONF" 2>/dev/null | head -n 1; }
+  DUO_IKEY="$(duo_get ikey)" DUO_SKEY="$(duo_get skey)" DUO_HOST="$(duo_get host)"
+  if [ -z "$DUO_SKEY" ] && [ -t 0 ]; then
+    echo "Duo isn't set up. From Duo's Admin Panel (Applications -> your UNIX Application), or Enter to skip:"
+    read -r -p "  Integration key: " DUO_IKEY
+    if [ -n "$DUO_IKEY" ]; then
+      read -r -s -p "  Secret key (not shown): " DUO_SKEY; echo
+      read -r -p "  API hostname: " DUO_HOST
+    fi
+  fi
+  if [ -n "$DUO_IKEY$DUO_SKEY$DUO_HOST" ]; then
+    [[ "$DUO_IKEY" =~ ^DI[A-Z0-9]{18}$ ]] || die "the Duo integration key should be DI and 18 letters or digits"
+    [[ "$DUO_SKEY" =~ ^[A-Za-z0-9]{40}$ ]] || die "the Duo secret key should be 40 letters or digits"
+    [[ "$DUO_HOST" =~ ^api-[a-z0-9]+\.duosecurity\.com$ ]] || die "the Duo API hostname should be api-<something>.duosecurity.com"
+    ( umask 077
+      cat > "$DUO_CONF.new" <<EOF
+; Written by sitekeeper's bootstrap.sh; edit it there. Only sitekeeper-bootstrap uses it.
+[duo]
+ikey = $DUO_IKEY
+skey = $DUO_SKEY
+host = $DUO_HOST
+; Duo unreachable means no, not yes.
+failmode = secure
+; The push shows the command, and with it the run's fingerprint.
+pushinfo = yes
+prompts = 1
+EOF
+    )
+    mv "$DUO_CONF.new" "$DUO_CONF"
+    printf '%s\n' "$DUO_USER" > /etc/sitekeeper/duo.user
+    chmod 644 /etc/sitekeeper/duo.user
+    DUO_ON=yes
+    echo "Duo on: $DUO_USER approves runs (keys in $DUO_CONF)"
+  else
+    echo "Duo not set up yet: hostctl server bootstrap --duo is refused until a run from a terminal gets its keys."
+  fi
+  unset DUO_SKEY
+else
+  rm -f "$DUO_CONF" /etc/sitekeeper/duo.user /etc/apt/sources.list.d/duosecurity.list
+  echo "off (no duo_user in server.yaml)"
+fi
+if [ "$DUO_ON" = yes ]; then
+  install -m 755 -o root -g root "$HERE/sbin/sitekeeper-bootstrap" /usr/local/sbin/sitekeeper-bootstrap
+  id bootstrap >/dev/null 2>&1 || useradd -m -s /bin/sh bootstrap
+  install -d -m 700 -o bootstrap -g bootstrap /home/bootstrap/.ssh
+  if [ -s "$HERE/authorized_keys.bootstrap" ]; then
+    keys "$HERE/authorized_keys.bootstrap" | sed 's|^|restrict,command="sudo -n /usr/local/sbin/sitekeeper-bootstrap" |' || true
+  fi > /home/bootstrap/.ssh/authorized_keys.new
+  install -m 600 -o bootstrap -g bootstrap /home/bootstrap/.ssh/authorized_keys.new /home/bootstrap/.ssh/authorized_keys
+  rm -f /home/bootstrap/.ssh/authorized_keys.new
+  echo "bootstrap: $(grep -c . /home/bootstrap/.ssh/authorized_keys || true) key(s)"
+  cat > /etc/sudoers.d/bootstrap.new <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there. sitekeeper-bootstrap asks Duo before it runs anything.
+bootstrap ALL=(root) NOPASSWD: /usr/local/sbin/sitekeeper-bootstrap
+EOF
+  visudo -cqf /etc/sudoers.d/bootstrap.new || die "sudoers file did not validate"
+  install -m 440 -o root -g root /etc/sudoers.d/bootstrap.new /etc/sudoers.d/bootstrap
+  rm -f /etc/sudoers.d/bootstrap.new
+  SSH_USERS_EXTRA=" bootstrap"
+else
+  rm -f /etc/sudoers.d/bootstrap /usr/local/sbin/sitekeeper-bootstrap
+  if id bootstrap >/dev/null 2>&1; then : > /home/bootstrap/.ssh/authorized_keys; fi
+  SSH_USERS_EXTRA=""
+fi
 
 log "Sites: /srv/sites/<domain>/{releases,current}"
 install -d -m 755 -o deploy -g deploy /srv/sites
@@ -261,15 +356,15 @@ ufw allow 80/tcp >/dev/null
 ufw allow 443 >/dev/null
 ufw --force enable >/dev/null
 
-log "SSH: keys only, no root, only deploy and admin, no X11 or agent forwarding"
+log "SSH: keys only, no root, only deploy and admin (and bootstrap with Duo), no X11 or agent forwarding"
 # 01- so these win over anything later in sshd_config.d and over sshd_config's own lines after
 # its Include (the first value sshd reads is used).
-cat > /etc/ssh/sshd_config.d/01-sitekeeper.conf.new <<'EOF'
+cat > /etc/ssh/sshd_config.d/01-sitekeeper.conf.new <<EOF
 # Written by sitekeeper's bootstrap.sh; edit it there.
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-AllowUsers deploy admin
+AllowUsers deploy admin$SSH_USERS_EXTRA
 X11Forwarding no
 AllowAgentForwarding no
 EOF
@@ -285,6 +380,7 @@ systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | head 
 
 log "Done"
 echo "deploy and admin can log in with their keys; root can't."
+[ "$DUO_ON" = no ] || echo "bootstrap can only start a run that $DUO_USER approves in Duo Mobile."
 if [ -e /var/run/reboot-required ]; then
   echo "A reboot is pending. It happens automatically at 04:30 ($TZ_NAME), or run: sudo reboot"
 fi
