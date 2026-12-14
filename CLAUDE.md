@@ -20,7 +20,7 @@ This repo is the code: `bin/hostctl`, `lib/`, `server/bootstrap.sh` and the help
   - `bootstrap`, only with `duo_user` in `server.yaml` (optional): its key can only start a bootstrap run, which waits for the owner's approval in Duo Mobile
 
   SSH is keys only, with root login off. The Hetzner Cloud Firewall and ufw allow only 22, 80 and 443. Unattended upgrades reboot at 04:30 in the server's time zone.
-- **Caddy** handles HTTPS automatically and serves static sites from `/srv/sites/<domain>/current`. Its admin API is a Unix socket only Caddy can use (`/run/caddy/admin.sock`), and its service runs with a tightened systemd drop-in. `sitekeeper-caddy` accepts only site files shaped like the ones `lib/sites.js` generates, so extend both together. Caddy updates itself through unattended-upgrades.
+- **Caddy** handles HTTPS automatically, serves static sites from `/srv/sites/<domain>/current` and proxies to apps. Its admin API is a Unix socket only Caddy can use (`/run/caddy/admin.sock`), and its service runs with a tightened systemd drop-in. `sitekeeper-caddy` accepts only site files shaped like the ones `lib/sites.js` generates, so extend both together. Caddy updates itself through unattended-upgrades.
 - **Static deploys:** build locally (Windows or Linux). `hostctl deploy`:
   - compares sha256 manifests
   - makes `releases/<UTC timestamp>/` as a hardlinked copy of the live release

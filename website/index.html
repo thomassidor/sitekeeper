@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sitekeeper: hosting you can rebuild from git</title>
-<meta name="description" content="A small hosting platform kept in git: Hetzner DNS as YAML, one hardened Hetzner server with Caddy, and static deploys, all through one command-line tool. Written to be run by a coding agent, with a person approving anything risky.">
+<meta name="description" content="A small hosting platform kept in git: Hetzner DNS as YAML, one hardened Hetzner server with Caddy, static deploys and small apps, all through one command-line tool. Written to be run by a coding agent, with a person approving anything risky.">
 <meta name="color-scheme" content="light dark">
 <link rel="canonical" href="https://sitekeeper.thomassidor.com/">
 <link rel="icon" href="mark.svg" type="image/svg+xml">
@@ -16,7 +16,7 @@
   <div class="wrap">
     <p class="brand"><img src="mark.svg" alt="" width="28" height="28"> sitekeeper</p>
     <h1>Hosting you can rebuild from git.</h1>
-    <p class="lede">DNS zones as YAML, one hardened Hetzner server running Caddy, and static sites deployed in atomic releases. Every change goes through one command-line tool, <code>hostctl</code>, so the repository always describes the whole platform. It's written to be operated by a coding agent, with a person approving anything risky.</p>
+    <p class="lede">DNS zones as YAML, one hardened Hetzner server running Caddy, static sites deployed in atomic releases, and small apps in locked-down containers. Every change goes through one command-line tool, <code>hostctl</code>, so the repository always describes the whole platform. It's written to be operated by a coding agent, with a person approving anything risky.</p>
     <p class="cta">
       <a class="button" href="https://github.com/thomassidor/sitekeeper">Source on GitHub</a>
       <a class="button ghost" href="#start">Set one up</a>
@@ -53,6 +53,18 @@ example.com: 17 files locally; live release 2026-12-13T19-57-17Z
     <article>
       <h3>A constrained Caddy</h3>
       <p>Site configs are generated from <code>site.yaml</code> and installed by a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads.</p>
+    </article>
+    <article>
+      <h3>Small apps</h3>
+      <p>One container per app: an image you publish, a port on loopback, its own data folder, read-only, no capabilities. Deployed by tag with a health check and a way back; SQLite backed up nightly.</p>
+    </article>
+    <article>
+      <h3>Your setup, apart</h3>
+      <p>Keep your zones, sites and keys in a repo of your own, with sitekeeper as a submodule. You follow its improvements without mixing your setup into it.</p>
+    </article>
+    <article>
+      <h3>Analytics on your own origin</h3>
+      <p><code>analytics: true</code> on a site proxies <code>/_tk/</code> to a tallykeeper app on the same server, left out of the access log. No third party sees your visitors.</p>
     </article>
     <article>
       <h3>One health check</h3>
@@ -95,6 +107,7 @@ example.com: 1 change(s)
     <li><strong>Plan before apply.</strong> DNS changes are shown as a plan, and mail records are applied only after an explicit approval.</li>
     <li><strong>A short leash for the deploy user.</strong> Its key can't tunnel or forward, and it may run only a few root helpers. Host keys are pinned in the repo.</li>
     <li><strong>The person keeps the keys.</strong> Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.</li>
+    <li><strong>Root only with their approval.</strong> Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile, in a push that names the same fingerprint the agent shows.</li>
   </ul>
 </section>
 
@@ -105,13 +118,17 @@ example.com: 1 change(s)
     <dt><code>hostctl dns plan|apply|verify [zone]</code></dt>
     <dd>Diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over.</dd>
     <dt><code>hostctl server plan|apply|bootstrap</code></dt>
-    <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; print the commands that (re)run the bootstrap as root.</dd>
+    <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; print the commands that (re)run the bootstrap as root, or, optionally, run it once you approve it in Duo Mobile.</dd>
     <dt><code>hostctl site add|install|check &lt;domain&gt;</code></dt>
     <dd>Write a <code>site.yaml</code>, put its Caddy config on the server, fetch what the server answers.</dd>
     <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt;</code></dt>
     <dd>Upload the changed files as a new release, check every one, switch to it. Three releases are kept.</dd>
     <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
     <dd>Switch back to the release before.</dd>
+    <dt><code>hostctl app deploy|rollback|status|logs|backup &lt;app&gt;</code></dt>
+    <dd>Start an app's image at a tag and wait until it's healthy, or go back to the tag before.</dd>
+    <dt><code>hostctl check</code></dt>
+    <dd>Check the whole configuration locally: server, zones, sites and apps.</dd>
     <dt><code>hostctl health [--quiet]</code></dt>
     <dd>Is everything all right? Read-only, and quiet unless something isn't.</dd>
   </dl>
@@ -134,7 +151,15 @@ example.com: 1 change(s)
     </li>
     <li>
       <h3>Add zones and sites</h3>
-      <p>A zone file in <code>dns/</code>, then plan and apply. <code>site add</code>, <code>site install</code> and <code>deploy</code>; set <code>live: true</code> and install again to go live.</p>
+      <p>A zone file in <code>dns/</code>, then plan and apply. <code>site add</code>, <code>site install</code> and <code>deploy</code>; set <code>live: true</code> and install again to go live. <code>hostctl check</code> after any change.</p>
+    </li>
+    <li>
+      <h3>Optional: your setup in its own repo</h3>
+      <p>Zones, sites, <code>server/</code> and <code>.env</code> in a repo of your own, with sitekeeper as a submodule; <code>examples/config-repo</code> has the files to start from.</p>
+    </li>
+    <li>
+      <h3>Optional: bootstrap approved on your phone</h3>
+      <p>Set <code>duo_user</code> in <code>server.yaml</code> and give the agent's machine a bootstrap key. The agent can then start the bootstrap, and it runs once you approve it in Duo Mobile.</p>
     </li>
   </ol>
 </section>

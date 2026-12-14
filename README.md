@@ -68,7 +68,7 @@ Site configs are generated from `sites/<domain>/site.yaml` and installed by `sit
 </tr>
 </table>
 
-Apps: small containers (one image, a port on 127.0.0.1, its data folder, read-only, no capabilities) that Caddy proxies to, deployed by tag with a health check and a way back, their SQLite databases backed up nightly. `hostctl app deploy|rollback|status|logs|backup|secret`.
+Apps: small containers (one image, a port on 127.0.0.1, its data folder, read-only, no capabilities) that Caddy proxies to, deployed by tag with a health check and a way back, their SQLite databases backed up nightly. `hostctl app deploy|rollback|status|logs|backup|secret`. A static site with `analytics: true` proxies `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app on the same server, left out of the access log.
 
 Extras: `hostctl nordicway export` takes a read-only export of a cPanel account and `dns import` turns its zones into YAML, for moving off shared hosting. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
 
@@ -107,7 +107,7 @@ example.com: 1 change(s)
 
 - 🟠 **Everything through hostctl.** No changes by hand on the server, in DNS or in Caddy. If the tool can't do something, it's extended in the repo first.
 - 🟠 **Plan before apply.** DNS changes are shown as a plan, and mail records are applied only after an explicit approval.
-- 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the Caddy helper. Host keys are pinned in the repo.
+- 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the Caddy and app helpers. Host keys are pinned in the repo.
 - 🟠 **The person keeps the keys.** Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.
 - 🟠 **Root only with the person's approval.** Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile, in a push that shows the same fingerprint the agent shows.
 
@@ -122,6 +122,8 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
 | `hostctl deploy <domain> --dir <build>` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
+| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. `app secret` sets a secret on the server only. |
+| `hostctl check` | Check the whole configuration locally: server, zones, sites and apps. |
 | `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
 
 Run `bin/hostctl help` for every command. From PowerShell, use `bin\hostctl`.
@@ -143,7 +145,7 @@ bin/hostctl doctor                 # checks the tokens and lists your zones and 
 
 **3 · Bootstrap it.** Run `bin/hostctl server bootstrap` and follow the commands it prints. The first run goes in as root and turns root login off at the end.
 
-**4 · Add zones and sites.** Copy `examples/dns/example.com.yaml` to `dns/`, or run `hostctl dns pull <zone>` for one that's already at Hetzner, then `dns plan` and `dns apply`. Add a site with `hostctl site add <domain>` (see `examples/sites/`), then `site install` and `deploy`. Set `live: true` and run `site install` again to put it on its real address.
+**4 · Add zones and sites.** Copy `examples/dns/example.com.yaml` to `dns/`, or run `hostctl dns pull <zone>` for one that's already at Hetzner, then `dns plan` and `dns apply`. Add a site with `hostctl site add <domain>` (see `examples/sites/`), then `site install` and `deploy`. Set `live: true` and run `site install` again to put it on its real address. Run `hostctl check` after any change. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
 
 **5 · Optional: keep your configuration in a repo of its own.** So you can follow this repo's improvements without mixing your setup into it: make a repo holding `dns/`, `sites/`, `server/` (`server.yaml`, `authorized_keys*`, `known_hosts`, `apps/`) and `.env`, with this repo as a submodule and the files in `examples/config-repo/` (a `bin/hostctl` that runs this one with your repo as its configuration, a `.gitignore` and a `CLAUDE.md`):
 
