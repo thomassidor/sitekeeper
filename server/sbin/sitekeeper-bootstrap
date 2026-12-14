@@ -39,7 +39,11 @@ main() {
   # Headless (stdin isn't a terminal), so login_duo sends a push at once. pushinfo puts the command,
   # and with it the fingerprint, in the push. It runs the command only when approved; failmode=secure
   # in the config turns "Duo unreachable" into a no.
+  local since
+  since=$(date +%s)
   if ! env -u SSH_ORIGINAL_COMMAND login_duo -c "$conf" -f "$duo_user" /bin/echo "sitekeeper bootstrap run $fp approved" < /dev/null; then
+    # Without a terminal, login_duo gives its reason only to syslog: show it (no keys in it).
+    journalctl -q -t login_duo --since "@$since" -o cat 2>/dev/null | grep -v '^starting Duo' | tail -n 3 | sed 's/^/  Duo: /' >&2 || true
     die "not approved in Duo (denied, timed out or Duo unreachable); nothing ran"
   fi
   note "$fp: approved"
