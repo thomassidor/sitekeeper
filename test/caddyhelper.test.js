@@ -1,6 +1,8 @@
 'use strict';
 // server/sbin/sitekeeper-caddy refuses any site config hostctl wouldn't write. These run its
 // `check` (no root needed) on what lib/sites.js generates, and on configs it must refuse.
+// The example configuration (examples/: zones, sites, server.yaml, an app), not whatever is in this repo's own.
+process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..', 'examples');
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
@@ -22,6 +24,14 @@ test('every site hostctl knows passes, live and in preview', { skip: !hasBash &&
   }
   const spa = validate({ domain: 'example.com', type: 'static', spa: true, aliases: ['www.example.com'], cache: [{ paths: ['/a/*'], value: 'x' }, { default: true, value: 'no-cache' }], headers: { 'X-A': 'b' } }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(spa)).status, 0);
+  const moved = validate({ domain: 'example.com', type: 'static', live: true, redirects: [{ paths: ['/a', '/a/*'], to: 'https://art.example.com' }] }, 'example.com');
+  assert.strictEqual(check('example.com', caddyConfig(moved)).status, 0);
+  const tracked = validate({ domain: 'example.com', type: 'static', live: true, analytics: true }, 'example.com');
+  assert.strictEqual(check('example.com', caddyConfig(tracked)).status, 0);
+  for (const live of [true, false]) {
+    const appSite = validate({ domain: 'stats.example.com', type: 'app', app: 'tallykeeper', live, headers: { 'X-A': 'b' } }, 'stats.example.com');
+    assert.strictEqual(check('stats.example.com', caddyConfig(appSite)).status, 0);
+  }
 });
 
 test('configs that reach beyond the site are refused', { skip: !hasBash && 'no bash' }, () => {
@@ -36,6 +46,19 @@ test('configs that reach beyond the site are refused', { skip: !hasBash && 'no b
     'example.com, :80 {\n}\n',
     'example.com {\n\tfile_server\n',
     '# nothing\n',
+    // Proxies: only to 127.0.0.1:4300-4399, nothing else in the /_tk/ handler.
+    'example.com {\n\treverse_proxy 127.0.0.1:2019\n}\n',
+    'example.com {\n\treverse_proxy unix//run/caddy/admin.sock\n}\n',
+    'example.com {\n\treverse_proxy evil.com:4380\n}\n',
+    'example.com {\n\treverse_proxy 127.0.0.1:4380 127.0.0.1:2019\n}\n',
+    'example.com {\n\treverse_proxy 127.0.0.1:{http.request.header.p}\n}\n',
+    'example.com {\n\thandle /_tk/* {\n\t\troot * /var/lib/caddy\n\t\tfile_server\n\t}\n}\n',
+    'example.com {\n\thandle /* {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n}\n',
+    'example.com {\n\thandle /_tk/* {\n\t\treverse_proxy 127.0.0.1:4380 {\n\t\t\theader_up Host x\n\t\t}\n\t}\n}\n',
+    // Moved paths: only to https://<domain>{uri}, nothing else from the request.
+    'example.com {\n\tredir @a http://evil.com{uri} permanent\n}\n',
+    'example.com {\n\tredir @a https://evil.com/{path} permanent\n}\n',
+    'example.com {\n\tredir @a https://evil.com{http.request.header.x}{uri} permanent\n}\n',
     // Access logs: only the site's own file, only the roll settings hostctl writes.
     'example.com {\n\tlog {\n\t\toutput file /var/log/caddy/other.com.access.log {\n\t\t}\n\t}\n}\n',
     'example.com {\n\tlog {\n\t\toutput file /etc/cron.d/x {\n\t\t}\n\t}\n}\n',

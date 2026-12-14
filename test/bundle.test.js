@@ -16,7 +16,7 @@ function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'sk-bundle-')); }
 test('server/ packs small enough for one ssh command, with scripts executable', () => {
   const { files, tar } = bundle.pack(SERVER);
   const names = files.map((f) => f.name);
-  for (const n of ['bootstrap.sh', 'sbin/sitekeeper-caddy', 'authorized_keys', 'authorized_keys.admin', 'known_hosts', 'server.yaml']) assert.ok(names.includes(n), n);
+  for (const n of ['bootstrap.sh', 'sbin/sitekeeper-caddy', 'authorized_keys', 'authorized_keys.admin', 'authorized_keys.bootstrap', 'sbin/sitekeeper-bootstrap', 'known_hosts', 'server.yaml']) assert.ok(names.includes(n), n);
   assert.strictEqual(files.find((f) => f.name === 'bootstrap.sh').mode, 0o755);
   assert.strictEqual(files.find((f) => f.name === 'sbin/sitekeeper-caddy').mode, 0o755);
   assert.strictEqual(files.find((f) => f.name === 'authorized_keys').mode, 0o644);
@@ -64,4 +64,23 @@ test('the remote command unpacks in bash (sudo stubbed out)', { skip: (!hasTar |
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /unpacked/);
   assert.ok(fs.existsSync(path.join(home, 'sitekeeper-server', 'authorized_keys.admin')));
+});
+
+test('a configuration repo: bootstrap.sh and sbin/ from the code, the rest from the configuration', () => {
+  const code = tmp();
+  const config = tmp();
+  fs.mkdirSync(path.join(code, 'sbin'));
+  fs.writeFileSync(path.join(code, 'bootstrap.sh'), 'echo code\n');
+  fs.writeFileSync(path.join(code, 'sbin', 'helper'), 'echo helper\n');
+  fs.writeFileSync(path.join(code, 'server.yaml'), 'name: template\n');
+  fs.mkdirSync(path.join(config, 'apps', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(config, 'server.yaml'), 'name: mine\n');
+  fs.writeFileSync(path.join(config, 'bootstrap.sh'), 'echo not this one\n');
+  fs.writeFileSync(path.join(config, 'apps', 'x', 'app.yaml'), 'name: x\n');
+  const { files, tar } = bundle.pack(code, config);
+  assert.deepStrictEqual(files.map((f) => f.name), ['apps/x/app.yaml', 'bootstrap.sh', 'sbin/helper', 'server.yaml']);
+  const text = require('node:zlib').gunzipSync(tar).toString('latin1');
+  assert.match(text, /echo code/);
+  assert.match(text, /name: mine/);
+  assert.doesNotMatch(text, /template|not this one/);
 });

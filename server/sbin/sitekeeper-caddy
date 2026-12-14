@@ -5,13 +5,15 @@
 #   sitekeeper-caddy remove <domain>
 #   sitekeeper-caddy check <domain> < site.caddy      (shape check only; needs no root)
 #
-# A site file may hold only what hostctl generates from site.yaml (lib/sites.js): site blocks
-# for domain names, its own root under /srv/sites/<domain>/current, file_server, encode, headers
-# with plain values, cache matchers, redirects, the error handler and an access log to
-# /var/log/caddy/<domain>.access.log (exactly as hostctl writes it). No import, no other root,
-# no proxy, no placeholders but {uri}, {path} and {err.status_code}, no backslash or backtick:
-# this helper can't be used to read Caddy's private keys or reach its admin API. (deploy owns the
-# release folders, so a symlink put there by hand still could; `hostctl health` looks for symlinks.)
+# A site file may hold only what hostctl generates from site.yaml (lib/sites.js), exactly as it
+# writes it: site blocks for domain names, its own root under /srv/sites/<domain>/current,
+# file_server, encode, headers with plain values, cache matchers, redirects (every path, or matched
+# paths to https://<domain>{uri}), the error handler, an access log to
+# /var/log/caddy/<domain>.access.log, and a proxy to an app on 127.0.0.1:4300-4399 (the whole site,
+# or /_tk/* without logging, for tallykeeper). No import, no other root, no other proxy, no
+# placeholders but {uri}, {path} and {err.status_code}, no backslash or backtick: this helper can't
+# be used to read Caddy's private keys or reach its admin API. (deploy owns the
+# release folders, so a symlink there still could: `hostctl health` looks for symlinks.)
 #
 # Then it writes /etc/caddy/sites/<domain>.caddy, validates the whole config as the caddy user,
 # and reloads Caddy. If validation fails, the previous file is put back and Caddy is not touched.
@@ -37,6 +39,8 @@ check() {
   local paths='[A-Za-z0-9_*./-]+( [A-Za-z0-9_*./-]+)*'
   local root_line="root \\* /srv/sites/${domain//./\\.}/current"
   local log_line="output file /var/log/caddy/${domain}.access.log {"
+  # An app's port: 127.0.0.1 only (no unix sockets, other hosts or placeholders), in 4300-4399.
+  local proxy_line='reverse_proxy 127\.0\.0\.1:43[0-9][0-9]'
   # The check below reads one line at a time, but Caddy reads quoted strings across lines: inside
   # one, \" doesn't end it, so `header X "a\"` would carry Caddy on into the next lines, and its
   # blocks and directives would no longer be the ones checked here (2026-12-10: a file that passed
@@ -69,8 +73,11 @@ check() {
            || "$line" == "try_files {path} /index.html" || "$line" == "header -Server" ]]; then :
         elif [[ "$line" =~ ^${root_line}$ ]]; then :
         elif [[ "$line" =~ ^redir\ https?://${DOMAIN_RE}(:8080)?\{uri\}\ permanent$ ]]; then :
+        elif [[ "$line" =~ ^redir\ @[a-z0-9]+\ https://${DOMAIN_RE}\{uri\}\ permanent$ ]]; then :
         elif [[ "$line" =~ ^header\ (@[a-z0-9]+\ )?${hname}\ ${hval}$ ]]; then :
         elif [[ "$line" =~ ^@[a-z0-9]+\ (not\ )?path\ ${paths}$ ]]; then :
+        elif [[ "$line" =~ ^${proxy_line}$ ]]; then :
+        elif [ "$line" = "handle /_tk/* {" ]; then stack+=(analytics)
         elif [ "$line" = "header {" ]; then stack+=(header)
         elif [[ "$line" =~ ^@[a-z0-9]+\ \{$ ]]; then stack+=(matcher)
         elif [ "$line" = "handle_errors {" ]; then stack+=(errors)
@@ -85,6 +92,8 @@ check() {
         [[ "$line" =~ ^${hname}\ ${hval}$ || "$line" =~ ^-${hname}$ ]] || die "line $n: not allowed in a header block: $line" ;;
       matcher)
         [[ "$line" =~ ^(not\ )?path\ ${paths}$ ]] || die "line $n: not allowed in a matcher: $line" ;;
+      analytics)
+        [[ "$line" = "log_skip" || "$line" =~ ^${proxy_line}$ ]] || die "line $n: not allowed in the /_tk/ handler: $line" ;;
       errors)
         if [ "$line" = "header {" ]; then stack+=(header)
         elif [ "$line" = 'respond "" {err.status_code}' ]; then :

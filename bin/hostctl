@@ -6,7 +6,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 // Load .env without printing it. Existing environment variables win.
-const envFile = path.join(__dirname, '..', '.env');
+const envFile = require('../lib/paths').ENV_FILE;
 if (fs.existsSync(envFile)) {
   for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
@@ -22,7 +22,7 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) { args.push(a); continue; }
     const [k, v] = a.slice(2).split('=');
     if (v !== undefined) opts[k] = v;
-    else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare'].includes(k)) opts[k] = argv[++i];
+    else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare', 'tag', 'pack'].includes(k)) opts[k] = argv[++i];
     else opts[k] = true;
   }
   return { args, opts };
@@ -39,10 +39,13 @@ const commands = {
   rollback: (a, o) => require('../lib/commands/site').rollback(a, o),
   nordicway: require('../lib/commands/nordicway'),
   health: require('../lib/commands/health'),
+  app: require('../lib/commands/app'),
+  check: require('../lib/commands/check'),
 };
 
 const HELP = `hostctl <command>
 
+  check                     the whole configuration, locally: server.yaml, zones, sites, apps
   doctor                    check that every token in .env is set and works (read-only)
 
   health [--quiet]          is everything all right: sites, certificates, domains, DNS, server, backups, NAS
@@ -61,17 +64,26 @@ const HELP = `hostctl <command>
 
   nordicway export [--out dir]   read-only export of a cPanel account to exports/nordicway/<date>/
   server status | plan | apply [--yes]   the server at Hetzner vs server/server.yaml (backups, Cloud Firewall)
-  server bootstrap [--run]  print the commands you run to set up the server as root;
-                            --run does it in one login (as admin, in a terminal)
+  server bootstrap [--run | --duo | --pack <file>]   print the commands you run to set up the server as root;
+                            --run does it in one login (as the admin user, in a terminal);
+                            --pack writes server/ as the server gets it, for doing it by hand;
+                            --duo runs it with the bootstrap key once duo_user approves it in Duo Mobile (optional)
   status                    same as server status
   site add <domain>         write sites/<domain>/site.yaml (live: false)
   site config <domain>      print the Caddy config site.yaml generates
   site install <domain>     put that config on the server (shape-checked and validated there, then reloaded)
-  site remove <domain>
+  site remove <domain> [--files]   take its config off the server; --files also deletes /srv/sites/<domain>
+                            (only for a site no longer in sites/; deletes data, so ask the owner first)
   site check <domain> [--paths /,/a/] [--compare live|<url>]   fetch paths as served on the server
   site releases <domain>
   deploy <domain> --dir <build>   upload changed files as a new release and switch to it
   rollback <domain> [--to <release>]
+
+  app check                 every server/apps/<app>/compose.yaml in the allowed shape (local)
+  app deploy <app> --tag <tag>   pull the image, start it, wait for healthy; back to the old tag if not
+  app rollback <app>        back to the tag before
+  app status | logs | backup <app>
+  app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed)
 `;
 
 (async () => {

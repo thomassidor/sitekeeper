@@ -1,0 +1,31 @@
+# Installed by bootstrap.sh into /etc/sitekeeper/apps/tallykeeper/ (root's, so deploy can't change
+# it); sitekeeper-app runs it. lib/apps.js checks its shape: one service, an image from
+# app_registry (server.yaml) with the tag sitekeeper-app sets, its port on 127.0.0.1 only, no host path
+# but the app's data folder, read-only, no capabilities, no new privileges.
+services:
+  tallykeeper:
+    image: ghcr.io/thomassidor/tallykeeper:${TAG:?set by sitekeeper-app}
+    restart: unless-stopped
+    # Its own uid, unused on the host (1000, the image's node user, is deploy there). tallykeeper
+    # writes only /data, so any uid works.
+    user: "10380:10380"
+    ports:
+      - "127.0.0.1:4380:4322"
+    env_file:
+      - secrets.env   # TK_ADMIN_PASSWORD_HASH, set with hostctl app secret (never in git)
+    environment:
+      # Docker's port publishing makes the peer address the bridge gateway, so tallykeeper trusts
+      # X-Forwarded-For; safe only because the port is on 127.0.0.1, where Caddy is the only client
+      # (and Caddy replaces any X-Forwarded-For a visitor sends).
+      TK_TRUST_PROXY: all
+      TK_TZ: UTC
+      # Sites are added at start and never removed. Full host names.
+      TK_SITES: example.com
+    volumes:
+      - /srv/apps/tallykeeper/data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

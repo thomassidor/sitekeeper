@@ -9,7 +9,11 @@ location: hel1
 ipv4: 203.0.113.10
 ipv6: 2001:db8::1
 timezone: UTC                # bootstrap.sh sets it; automatic reboots happen at 04:30 in it
+# admin_user: admin          # your own user on the server (sudo with a password); admin if not set
+# app_registry: ghcr.io/you  # where apps' images may come from (server/apps/); apps are refused without it
 backups: true                # Hetzner's daily images, 7 kept (costs 20% of the server price)
+# duo_user: admin            # optional: lets an agent run `hostctl server bootstrap --duo`, which runs only after this
+                             # Duo user approves it in Duo Mobile (see the README). Left out, bootstrap keeps that off.
 protection: true             # Hetzner refuses to delete or rebuild the server until this is turned off. Guards against
                              # accidents, not a stolen token: the same token can turn it off.
 

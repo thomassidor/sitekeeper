@@ -1,4 +1,6 @@
 'use strict';
+// The example configuration (examples/: zones, sites, server.yaml, an app), not whatever is in this repo's own.
+process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..', 'examples');
 const test = require('node:test');
 const assert = require('node:assert');
 const h = require('../lib/health');
@@ -36,8 +38,12 @@ test('a site must answer from the server, with the right page or redirect', () =
 
 test('a site\'s names: its own, and aliases that redirect to it', () => {
   assert.deepStrictEqual(h.siteNames({ type: 'static', domain: 'a.example', aliases: ['www.a.example'] }), [
-    { host: 'a.example', expect: { page: true } },
+    { host: 'a.example', expect: { page: true, path: '/' } },
     { host: 'www.a.example', expect: { redirect: 'https://a.example/' } },
+  ]);
+  // An app is asked for its health path, since its front page may well be a redirect to a login.
+  assert.deepStrictEqual(h.siteNames({ type: 'app', domain: 'c.example', aliases: [], healthPath: '/healthz' }), [
+    { host: 'c.example', expect: { page: true, path: '/healthz' } },
   ]);
   assert.deepStrictEqual(h.siteNames({ type: 'redirect', domain: 'b.example', to: 'https://a.example', aliases: ['www.b.example'] }), [
     { host: 'b.example', expect: { redirect: 'https://a.example/' } },
