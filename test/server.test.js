@@ -51,3 +51,9 @@ test('server.yaml loads, and bootstrap.sh reads the same name from it', () => {
   const names = [...yaml.matchAll(/^name: *([a-z0-9-]*).*$/gm)].map((m) => m[1]);
   assert.deepStrictEqual(names, [loadServer().name]);
 });
+
+test('hostctl check passes on the example configuration', () => {
+  const r = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'hostctl'), 'check'], { encoding: 'utf8', env: { ...process.env, SITEKEEPER_ROOT: path.join(__dirname, '..', 'examples') } });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /1 zone\(s\), 2 site\(s\).*1 app\(s\): fine/);
+});

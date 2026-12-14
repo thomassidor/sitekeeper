@@ -1,0 +1,145 @@
+#!/bin/bash
+# sitekeeper-app: the only way deploy touches Docker (through sudo). Installed by bootstrap.sh.
+#
+#   sitekeeper-app deploy <app> <tag>       pull the image at <tag>, start it, wait until
+#                                           Docker calls it healthy; if it isn't, go back to the old tag
+#   sitekeeper-app rollback <app>           go back to the tag before the current one
+#   sitekeeper-app secret <app> <KEY>       set KEY in the app's secrets.env (value on stdin, one line)
+#   sitekeeper-app status <app>             tag, container state and health
+#   sitekeeper-app logs <app>               the last 200 log lines
+#   sitekeeper-app backup <app>|--all       sqlite3 .backup of the app's database (nightly by timer)
+#
+# The compose files are root's, in /etc/sitekeeper/apps/<app>/, put there by bootstrap.sh from
+# server/apps/ (lib/apps.js checks their shape). deploy can choose a tag and a secret's value but
+# never what the compose file says, so it can't mount the host, add capabilities or publish ports.
+# deploy is not in the docker group: that would be root.
+set -euo pipefail
+
+APPS=/etc/sitekeeper/apps
+DATA=/srv/apps
+KEEP_BACKUPS=14
+HEALTH_WAIT=120
+
+die() { echo "sitekeeper-app: $*" >&2; exit 1; }
+
+cmd=${1:-}
+app=${2:-}
+[ $# -le 3 ] || die "too many arguments"
+if [ "$cmd" = backup ] && [ "$app" = --all ]; then :
+else
+  [[ "$app" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "not an app name: '$app'"
+  [ -f "$APPS/$app/compose.yaml" ] || die "no app $app (bootstrap installs apps from server/apps/)"
+fi
+dir="$APPS/$app"
+
+compose() { docker compose --project-name "$app" --project-directory "$dir" -f "$dir/compose.yaml" "$@"; }
+tag_now() { sed -n 's/^TAG=//p' "$dir/.env" 2>/dev/null || true; }
+tag_before() { sed -n 's/^TAG=//p' "$dir/.env.previous" 2>/dev/null || true; }
+container() { { compose ps -q "$app" 2>/dev/null || true; } | head -n 1; }
+
+# Starts the given tag and waits for Docker's health check (the image's HEALTHCHECK).
+start() {
+  local tag=$1 id state i
+  printf 'TAG=%s\n' "$tag" > "$dir/.env.new"
+  mv "$dir/.env.new" "$dir/.env"
+  compose up -d --remove-orphans >&2
+  for ((i = 0; i < HEALTH_WAIT; i += 2)); do
+    id=$(container)
+    state=$([ -n "$id" ] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)
+    case "$state" in
+      healthy) return 0 ;;
+      unhealthy|exited|dead) break ;;
+    esac
+    sleep 2
+  done
+  echo "sitekeeper-app: $app:$tag is $state" >&2
+  return 1
+}
+
+backup() {
+  local a=$1 db uid stage out
+  db=$(sed -n 's/^sqlite: *\([A-Za-z0-9_.-]*\.db\).*/\1/p' "$APPS/$a/app.yaml")
+  uid=$(sed -n 's/^uid: *\([0-9]*\).*/\1/p' "$APPS/$a/app.yaml")
+  [ -n "$db" ] || { echo "$a: no sqlite database to back up"; return 0; }
+  [[ "$uid" =~ ^[1-9][0-9]*$ ]] || die "$a: no uid in app.yaml"
+  [ -f "$DATA/$a/data/$db" ] || { echo "$a: $db doesn't exist yet"; return 0; }
+  # sqlite3 runs as the app's own user, never root: with no other connection open (the container
+  # stopped or restarting), sqlite3 creates the -wal and -shm files itself, and if it died before
+  # closing, root-owned ones would lock the app out of its database. It writes into a staging folder
+  # that user owns; root then moves the checked copy into the root-only backups folder.
+  install -d -m 700 -o root -g root "$DATA/$a/backups"
+  stage=$(mktemp -d "$DATA/$a/.backup-XXXXXX")
+  chown "$uid:$uid" "$stage"
+  out="${db%.db}-$(date -u +%Y%m%dT%H%M%SZ).db"
+  as_app() { setpriv --reuid="$uid" --regid="$uid" --clear-groups -- "$@"; }
+  # .backup takes a consistent copy while the app keeps writing (WAL); the copy is then made a
+  # plain rollback-journal file, so it opens without -wal/-shm files of its own.
+  if ! as_app sqlite3 "$DATA/$a/data/$db" ".backup '$stage/$out'" \
+     || ! as_app sqlite3 "$stage/$out" 'PRAGMA journal_mode=DELETE;' >/dev/null \
+     || [ "$(as_app sqlite3 "$stage/$out" 'PRAGMA integrity_check;')" != ok ]; then
+    rm -rf "$stage"; die "$a: the backup failed or fails integrity_check"
+  fi
+  mv "$stage/$out" "$DATA/$a/backups/$out"
+  rm -rf "$stage"
+  chown root:root "$DATA/$a/backups/$out"; chmod 600 "$DATA/$a/backups/$out"
+  ls -1t "$DATA/$a/backups/"*.db | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
+  echo "$a: backed up to $DATA/$a/backups/$out ($(stat -c %s "$DATA/$a/backups/$out") bytes)"
+}
+
+case "$cmd" in
+  deploy)
+    tag=${3:-}
+    [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "not an image tag: '$tag'"
+    [ -s "$dir/secrets.env" ] || die "$app has no secrets yet: set them first (hostctl app secret)"
+    old=$(tag_now)
+    printf 'TAG=%s\n' "$tag" > "$dir/.env.try"
+    compose --env-file "$dir/.env.try" pull -q \
+      || { rm -f "$dir/.env.try"; die "could not pull $app:$tag (is the GHCR package public, and the tag pushed?)"; }
+    rm -f "$dir/.env.try"
+    if start "$tag"; then
+      [ -n "$old" ] && [ "$old" != "$tag" ] && printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
+      echo "sitekeeper-app: $app is running $tag (healthy)"
+    else
+      compose logs --tail 30 >&2 || true
+      if [ -n "$old" ] && [ "$old" != "$tag" ]; then
+        start "$old" || die "$tag failed, and going back to $old failed too"
+        die "$tag did not become healthy; back on $old"
+      fi
+      die "$tag did not become healthy (no earlier tag to go back to)"
+    fi ;;
+  rollback)
+    [ $# -eq 2 ] || die "usage: sitekeeper-app rollback <app>"
+    old=$(tag_now); prev=$(tag_before)
+    [ -n "$prev" ] || die "$app has no earlier tag to go back to"
+    start "$prev" || die "$prev did not become healthy either"
+    printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
+    echo "sitekeeper-app: $app is back on $prev (healthy); $old is now the one to roll back to" ;;
+  secret)
+    key=${3:-}
+    [[ "$key" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]] || die "not a variable name: '$key'"
+    value=$(head -c 4096 | head -n 1 | tr -d '\r\n')
+    [ -n "$value" ] || die "no value on stdin"
+    # Plain printable ASCII without $ (compose would read it as a variable), quotes, \ or `.
+    printable='^[ -~]+$'; odd='[$"'"'"'`\\]'
+    LC_ALL=C; [[ "$value" =~ $printable && ! "$value" =~ $odd ]] || die "the value must be printable ASCII without \$, quotes, \\ or backticks"
+    touch "$dir/secrets.env"; chmod 600 "$dir/secrets.env"
+    { grep -v "^$key=" "$dir/secrets.env" || true; printf '%s=%s\n' "$key" "$value"; } > "$dir/secrets.env.new"
+    chmod 600 "$dir/secrets.env.new"; mv "$dir/secrets.env.new" "$dir/secrets.env"
+    echo "sitekeeper-app: $app: $key set (takes effect at the next deploy)" ;;
+  status)
+    id=$(container)
+    echo "app:      $app"
+    echo "tag:      $(tag_now) (rollback to: $(tag_before))"
+    if [ -n "$id" ]; then
+      docker inspect -f 'state:    {{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}, started {{.State.StartedAt}}' "$id"
+    else echo "state:    not running"; fi
+    echo "secrets:  $(sed -n 's/=.*//p' "$dir/secrets.env" 2>/dev/null | tr '\n' ' ')"
+    echo "backups:  $(ls -1t "$DATA/$app/backups/" 2>/dev/null | head -n 1) ($(ls -1 "$DATA/$app/backups/" 2>/dev/null | wc -l) kept)" ;;
+  logs)
+    compose logs --no-color --tail 200 ;;
+  backup)
+    if [ "$app" = --all ]; then
+      for f in "$APPS"/*/compose.yaml; do [ -e "$f" ] && backup "$(basename "$(dirname "$f")")"; done
+    else backup "$app"; fi ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all" ;;
+esac

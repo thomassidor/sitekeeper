@@ -30,7 +30,7 @@ One file per zone in `dns/`. `dns plan` diffs it against Hetzner's DNS API, `dns
 
 ### A server from a script
 
-`server/bootstrap.sh` brings a fresh Ubuntu server into shape: keys-only SSH, root login off, a restricted `deploy` user, an `admin` user with its own key and a sudo password, unattended upgrades with automatic reboots (Caddy included), ufw and a tightened Caddy. `hostctl server plan|apply` keeps the Hetzner side (name, backups, delete protection, Cloud Firewall) in line with `server/server.yaml`.
+`server/bootstrap.sh` brings a fresh Ubuntu server into shape: keys-only SSH, root login off, a restricted `deploy` user, your own user (`admin` unless you name it) with its own key and a sudo password, unattended upgrades with automatic reboots (Caddy included), ufw and a tightened Caddy. `hostctl server plan|apply` keeps the Hetzner side (name, backups, delete protection, Cloud Firewall) in line with `server/server.yaml`.
 
 </td>
 </tr>
@@ -67,6 +67,8 @@ Site configs are generated from `sites/<domain>/site.yaml` and installed by `sit
 </td>
 </tr>
 </table>
+
+Apps: small containers (one image, a port on 127.0.0.1, its data folder, read-only, no capabilities) that Caddy proxies to, deployed by tag with a health check and a way back, their SQLite databases backed up nightly. `hostctl app deploy|rollback|status|logs|backup|secret`.
 
 Extras: `hostctl nordicway export` takes a read-only export of a cPanel account and `dns import` turns its zones into YAML, for moving off shared hosting. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
 
@@ -143,7 +145,18 @@ bin/hostctl doctor                 # checks the tokens and lists your zones and 
 
 **4 · Add zones and sites.** Copy `examples/dns/example.com.yaml` to `dns/`, or run `hostctl dns pull <zone>` for one that's already at Hetzner, then `dns plan` and `dns apply`. Add a site with `hostctl site add <domain>` (see `examples/sites/`), then `site install` and `deploy`. Set `live: true` and run `site install` again to put it on its real address.
 
-**5 · Optional: let the agent start the bootstrap.** If you'd like an agent to run the bootstrap when you're away from a terminal, it can, behind an approval on your phone through [Duo](https://duo.com) (Duo Free is enough). The agent runs `hostctl server bootstrap --duo`, which sends `server/` to the server and prints a short fingerprint. The server sends a push to Duo Mobile naming the same fingerprint, and runs the bootstrap only if you approve. Denied, unanswered, or Duo unreachable: nothing runs.
+**5 · Optional: keep your configuration in a repo of its own.** So you can follow this repo's improvements without mixing your setup into it: make a repo holding `dns/`, `sites/`, `server/` (`server.yaml`, `authorized_keys*`, `known_hosts`, `apps/`) and `.env`, with this repo as a submodule and the files in `examples/config-repo/` (a `bin/hostctl` that runs this one with your repo as its configuration, a `.gitignore` and a `CLAUDE.md`):
+
+```
+git submodule add https://github.com/thomassidor/sitekeeper sitekeeper
+(cd sitekeeper && npm ci)
+cp -r sitekeeper/examples/config-repo/. .
+bin/hostctl doctor
+```
+
+Updating is `git submodule update --remote sitekeeper` and a commit. `bootstrap.sh` and the helpers come from the submodule, everything else in `server/` from your repo.
+
+**6 · Optional: let the agent start the bootstrap.** If you'd like an agent to run the bootstrap when you're away from a terminal, it can, behind an approval on your phone through [Duo](https://duo.com) (Duo Free is enough). The agent runs `hostctl server bootstrap --duo`, which sends `server/` to the server and prints a short fingerprint. The server sends a push to Duo Mobile naming the same fingerprint, and runs the bootstrap only if you approve. Denied, unanswered, or Duo unreachable: nothing runs.
 
 - In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application".
 - Set `duo_user:` in `server/server.yaml` to that user's name.
@@ -159,10 +172,12 @@ bin/hostctl            the CLI
 lib/                   its code (CommonJS, no build step); tests in test/ (node --test)
 dns/                   your zones, one YAML file each
 sites/                 your sites, one folder each with site.yaml
-server/                server.yaml, bootstrap.sh, the Caddy and Duo helpers, SSH keys and pinned host keys
+server/                bootstrap.sh and the root helpers (sbin/); server.yaml, SSH keys, pinned host keys, apps/
 nas/                   the Synology certificate script
-examples/              a zone and two sites to copy from
+examples/              a zone, sites, server.yaml and an app to copy from (and what the tests use);
+                       config-repo/ to start a configuration repo of your own
 docs/                  the mark and the README banners
+website/               the project's page (sitekeeper.thomassidor.com): plain HTML and CSS
 ```
 
 ## Status

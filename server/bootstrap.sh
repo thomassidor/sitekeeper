@@ -12,13 +12,16 @@ keys() { grep -v '^#' "$1" | grep -v '^$'; }
 [ "$(id -u)" = 0 ] || die "run this as root (or with sudo)"
 [ -s "$HERE/authorized_keys" ] || die "$HERE/authorized_keys is missing; copy the whole server/ folder"
 [ -n "$(keys "$HERE/authorized_keys" || true)" ] || die "$HERE/authorized_keys holds no key; add deploy's public key first"
-[ -x "$HERE/sbin/sitekeeper-caddy" ] || chmod +x "$HERE/sbin/sitekeeper-caddy"
+chmod +x "$HERE"/sbin/*
 
 export DEBIAN_FRONTEND=noninteractive
 
 log "Packages"
 apt-get update -q
 apt-get install -y -q ufw unattended-upgrades bind9-dnsutils curl ca-certificates gnupg
+# Apps (server/apps/): Ubuntu's Docker and compose plugin, so unattended-upgrades patches them like
+# the rest; sqlite3 for the apps' nightly database backups.
+apt-get install -y -q docker.io docker-compose-v2 sqlite3
 # Not used here, so less to patch and fewer root services: snapd (no snaps installed), open-vm-tools
 # (VMware's guest tools; Hetzner Cloud is KVM), multipath-tools (one plain virtual disk) and at
 # (a setuid binary and a daemon; nothing schedules jobs with it).
@@ -133,37 +136,42 @@ for f in /proc/sys/net/ipv4/conf/*/send_redirects; do
   [ "$(cat "$f")" = 0 ] || die "$f is still on"
 done
 
-log "Users: deploy (hostctl) and admin (you: sudo with a password)"
+# The owner's user: admin_user in server.yaml, admin if not set.
+ADMIN="$(sed -n 's/^admin_user: *\([a-z_][a-z0-9_-]*\).*/\1/p' "$HERE/server.yaml")"
+ADMIN="${ADMIN:-admin}"
+[ "$ADMIN" != deploy ] && [ "$ADMIN" != bootstrap ] && [ "$ADMIN" != root ] || die "admin_user can't be $ADMIN"
+log "Users: deploy (hostctl) and $ADMIN (you: sudo with a password)"
 id deploy >/dev/null 2>&1 || useradd -m -s /bin/bash deploy
-id admin >/dev/null 2>&1 || useradd -m -s /bin/bash admin
-usermod -aG sudo admin
+id "$ADMIN" >/dev/null 2>&1 || useradd -m -s /bin/bash "$ADMIN"
+usermod -aG sudo "$ADMIN"
 # deploy: commands only. `restrict` turns off port, agent and X11 forwarding and ~/.ssh/rc;
 # `pty` gives back a terminal for an interactive look.
-# admin: its own key (authorized_keys.admin) when there is one, so the key hostctl (and any agent
+# $ADMIN: its own key (authorized_keys.admin) when there is one, so the key hostctl (and any agent
 # running it) uses can't log in as the user that has sudo.
 ADMIN_KEYS="$HERE/authorized_keys.admin"
 if [ ! -s "$ADMIN_KEYS" ] || [ -z "$(keys "$ADMIN_KEYS" || true)" ]; then
   ADMIN_KEYS="$HERE/authorized_keys"
-  echo "WARNING: no key in authorized_keys.admin, so admin still shares deploy's key. Give admin its own."
+  echo "WARNING: no key in authorized_keys.admin, so $ADMIN still shares deploy's key. Give $ADMIN its own."
 fi
-for u in deploy admin; do
+for u in deploy "$ADMIN"; do
   install -d -m 700 -o "$u" -g "$u" "/home/$u/.ssh"
   if [ "$u" = deploy ]; then keys "$HERE/authorized_keys" | sed 's/^/restrict,pty /'; else keys "$ADMIN_KEYS"; fi > "/home/$u/.ssh/authorized_keys.new"
   install -m 600 -o "$u" -g "$u" "/home/$u/.ssh/authorized_keys.new" "/home/$u/.ssh/authorized_keys"
   rm -f "/home/$u/.ssh/authorized_keys.new"
 done
-# admin needs a password for sudo, so a stolen SSH key alone can't become root.
-if ! passwd -S admin | awk '{exit !($2 == "P")}'; then
-  [ -t 0 ] || die "admin has no password yet. Run this with ssh -t so it can ask for one."
-  echo "Choose a sudo password for admin (you'll type it when running bootstrap later):"
-  passwd admin
+# $ADMIN needs a password for sudo, so a stolen SSH key alone can't become root.
+if ! passwd -S "$ADMIN" | awk '{exit !($2 == "P")}'; then
+  [ -t 0 ] || die "$ADMIN has no password yet. Run this with ssh -t so it can ask for one."
+  echo "Choose a sudo password for $ADMIN (you'll type it when running bootstrap later):"
+  passwd "$ADMIN"
 fi
 
-log "sudo: deploy may only reload Caddy and change it through sitekeeper-caddy"
+log "sudo: deploy may only reload Caddy, change it through sitekeeper-caddy and run apps through sitekeeper-app"
 install -m 755 -o root -g root "$HERE/sbin/sitekeeper-caddy" /usr/local/sbin/sitekeeper-caddy
+install -m 755 -o root -g root "$HERE/sbin/sitekeeper-app" /usr/local/sbin/sitekeeper-app
 cat > /etc/sudoers.d/deploy.new <<'EOF'
 # Written by sitekeeper's bootstrap.sh; edit it there.
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy, /usr/local/sbin/sitekeeper-caddy
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy, /usr/local/sbin/sitekeeper-caddy, /usr/local/sbin/sitekeeper-app
 EOF
 visudo -cqf /etc/sudoers.d/deploy.new || die "sudoers file did not validate"
 install -m 440 -o root -g root /etc/sudoers.d/deploy.new /etc/sudoers.d/deploy
@@ -265,6 +273,72 @@ log "Sites: /srv/sites/<domain>/{releases,current}"
 install -d -m 755 -o deploy -g deploy /srv/sites
 install -d -m 755 -o root -g root /etc/caddy/sites
 
+log "Docker: published ports on 127.0.0.1 only, no new privileges, deploy not in the docker group"
+# "ip": a port published without an address lands on 127.0.0.1, not on every interface (Docker's
+# own iptables rules would bypass ufw). The compose files say 127.0.0.1 anyway (lib/apps.js).
+# no-new-privileges for every container; logs in Docker's compact local format, size-capped;
+# live-restore keeps containers running while dockerd restarts for an upgrade.
+install -d -m 755 /etc/docker
+cat > /etc/docker/daemon.json.new <<'EOF'
+{
+  "ip": "127.0.0.1",
+  "no-new-privileges": true,
+  "live-restore": true,
+  "log-driver": "local",
+  "log-opts": { "max-size": "10m", "max-file": "5" }
+}
+EOF
+if cmp -s /etc/docker/daemon.json.new /etc/docker/daemon.json; then
+  rm -f /etc/docker/daemon.json.new
+else
+  mv /etc/docker/daemon.json.new /etc/docker/daemon.json
+  systemctl restart docker
+fi
+systemctl enable --now docker >/dev/null
+if id -nG deploy | tr ' ' '\n' | grep -qx docker; then gpasswd -d deploy docker; fi
+
+log "Apps: server/apps/<name> -> /etc/sitekeeper/apps/<name> (root's), data in /srv/apps/<name>/data"
+install -d -m 755 -o root -g root /etc/sitekeeper /etc/sitekeeper/apps /srv/apps
+for src in "$HERE"/apps/*/; do
+  [ -f "$src/compose.yaml" ] || continue
+  app=$(basename "$src")
+  [[ "$app" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "odd app name: $app"
+  uid=$(sed -n 's/^uid: *\([0-9]*\).*/\1/p' "$src/app.yaml")
+  [[ "$uid" =~ ^[1-9][0-9]*$ ]] || die "$app: no uid in app.yaml"
+  install -d -m 750 -o root -g root "/etc/sitekeeper/apps/$app"
+  install -m 644 -o root -g root "$src/compose.yaml" "$src/app.yaml" "/etc/sitekeeper/apps/$app/"
+  install -d -m 755 -o root -g root "/srv/apps/$app"
+  install -d -m 700 -o "$uid" -g "$uid" "/srv/apps/$app/data"
+  # compose refuses a missing env_file; hostctl app secret fills it in later.
+  [ -e "/etc/sitekeeper/apps/$app/secrets.env" ] || install -m 600 -o root -g root /dev/null "/etc/sitekeeper/apps/$app/secrets.env"
+  if ! out=$(TAG=check docker compose --project-directory "/etc/sitekeeper/apps/$app" -f "/etc/sitekeeper/apps/$app/compose.yaml" --env-file /dev/null config -q 2>&1); then
+    echo "$out" >&2; die "$app: compose.yaml did not validate"
+  fi
+  echo "$app: installed (start it with hostctl app deploy $app <tag>)"
+done
+# The nightly database backups (sitekeeper-app backup --all), before the 03:30 upgrade.
+cat > /etc/systemd/system/sitekeeper-app-backup.service <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+[Unit]
+Description=sitekeeper: back up the apps' SQLite databases
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sitekeeper-app backup --all
+EOF
+cat > /etc/systemd/system/sitekeeper-app-backup.timer <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+[Unit]
+Description=sitekeeper: nightly app database backups
+[Timer]
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=10m
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now sitekeeper-app-backup.timer >/dev/null
+
 log "Caddy: one file per site, admin API on a socket only Caddy can use, a tighter service"
 # Larger UDP buffers for HTTP/3, so Caddy doesn't need CAP_NET_ADMIN to raise them itself.
 cat > /etc/sysctl.d/60-sitekeeper-quic.conf <<'EOF'
@@ -356,7 +430,7 @@ ufw allow 80/tcp >/dev/null
 ufw allow 443 >/dev/null
 ufw --force enable >/dev/null
 
-log "SSH: keys only, no root, only deploy and admin (and bootstrap with Duo), no X11 or agent forwarding"
+log "SSH: keys only, no root, only deploy and $ADMIN (and bootstrap with Duo), no X11 or agent forwarding"
 # 01- so these win over anything later in sshd_config.d and over sshd_config's own lines after
 # its Include (the first value sshd reads is used).
 cat > /etc/ssh/sshd_config.d/01-sitekeeper.conf.new <<EOF
@@ -364,7 +438,7 @@ cat > /etc/ssh/sshd_config.d/01-sitekeeper.conf.new <<EOF
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-AllowUsers deploy admin$SSH_USERS_EXTRA
+AllowUsers deploy $ADMIN$SSH_USERS_EXTRA
 X11Forwarding no
 AllowAgentForwarding no
 EOF
@@ -379,7 +453,7 @@ log "Upgrade schedule (lists, then the upgrade, then the 04:30 reboot if one is 
 systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | head -3
 
 log "Done"
-echo "deploy and admin can log in with their keys; root can't."
+echo "deploy and $ADMIN can log in with their keys; root can't."
 [ "$DUO_ON" = no ] || echo "bootstrap can only start a run that $DUO_USER approves in Duo Mobile."
 if [ -e /var/run/reboot-required ]; then
   echo "A reboot is pending. It happens automatically at 04:30 ($TZ_NAME), or run: sudo reboot"

@@ -1,4 +1,6 @@
 'use strict';
+// The example configuration (examples/: zones, sites, server.yaml, an app), not whatever is in this repo's own.
+process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..', 'examples');
 const test = require('node:test');
 const assert = require('node:assert');
 const { validate, caddyConfig } = require('../lib/sites');
@@ -49,6 +51,55 @@ test('redirect site: one block for the domain and its aliases, path kept', () =>
   assert.throws(() => validate({ ...doc, to: 'https://example.com/x' }, 'example.dk'), /no path/);
   assert.throws(() => validate({ ...doc, to: 'http://example.com' }, 'example.dk'), /https/);
   assert.throws(() => validate({ ...doc, cache: [] }, 'example.dk'), /has no cache/);
+});
+
+test('moved paths: a 301 to the same path on another domain, before file_server', () => {
+  const doc = { ...base, live: true, redirects: [{ paths: ['/old', '/old/*'], to: 'https://art.example.com' }] };
+  const c = caddyConfig(validate(doc, 'example.com'));
+  assert.match(c, /\tfile_server\n\n\t@moved0 path \/old \/old\/\*\n\tredir @moved0 https:\/\/art\.example\.com\{uri\} permanent\n/);
+  assert.throws(() => validate({ ...doc, redirects: [{ paths: ['/a'], to: 'https://art.example.com/x' }] }, 'example.com'), /no path/);
+  assert.throws(() => validate({ ...doc, redirects: [{ paths: ['/a'], to: 'http://art.example.com' }] }, 'example.com'), /https/);
+  assert.throws(() => validate({ ...doc, redirects: [{ paths: ['a b'], to: 'https://art.example.com' }] }, 'example.com'), /odd characters/);
+  assert.throws(() => validate({ ...doc, redirects: [{ to: 'https://art.example.com' }] }, 'example.com'), /needs paths/);
+  assert.throws(() => validate({ domain: 'example.dk', type: 'redirect', to: 'https://example.com', redirects: [{ paths: ['/a'] }] }, 'example.dk'), /https/);
+});
+
+test('moved paths also on aliases and plain HTTP: one hop, before the redirect to the site', () => {
+  const doc = { ...base, live: true, redirects: [{ paths: ['/old', '/old/*'], to: 'https://art.example.com' }] };
+  const c = caddyConfig(validate(doc, 'example.com'));
+  const moved = '\t@moved0 path /old /old/*\n\tredir @moved0 https://art.example.com{uri} permanent\n';
+  assert.ok(c.includes('www.example.com {\n'), c);
+  assert.strictEqual(c.split(moved).length - 1, 3, c); // the site, its alias, plain HTTP
+  assert.ok(c.includes(moved + '\tredir https://example.com{uri} permanent\n}'), c);
+});
+
+test('redirect site with moved paths: those go straight to their own domain, the rest to the site', () => {
+  const doc = { domain: 'example.dk', type: 'redirect', to: 'https://example.com', aliases: ['www.example.dk'], live: true,
+    redirects: [{ paths: ['/old', '/old/*'], to: 'https://art.example.com' }] };
+  const c = caddyConfig(validate(doc, 'example.dk'));
+  const block = '\theader -Server\n\t@moved0 path /old /old/*\n\tredir @moved0 https://art.example.com{uri} permanent\n\tredir https://example.com{uri} permanent\n}';
+  assert.strictEqual(c.split(block).length - 1, 2, c); // https and plain HTTP
+});
+
+test('app site: every request to the app on 127.0.0.1, with the headers and logs', () => {
+  const c = caddyConfig(validate({ domain: 'stats.example.com', type: 'app', app: 'tallykeeper', live: true, headers: { 'X-Frame-Options': 'DENY' } }, 'stats.example.com'));
+  assert.match(c, /^stats\.example\.com \{\n\tencode zstd gzip\n\treverse_proxy 127\.0\.0\.1:4380\n\n\tlog \{/m);
+  assert.doesNotMatch(c, /root \*|file_server/);
+  assert.match(c, /\t\tX-Frame-Options "DENY"\n\t\t-Server/);
+  assert.throws(() => validate({ domain: 'stats.example.com', type: 'app', app: 'nope' }, 'stats.example.com'), /no server\/apps\/nope/);
+  assert.throws(() => validate({ domain: 'stats.example.com', type: 'app', app: 'tallykeeper', cache: [] }, 'stats.example.com'), /has no cache/);
+  assert.throws(() => validate({ ...base, app: 'tallykeeper' }, 'example.com'), /only an app site/);
+});
+
+test('analytics: /_tk/* to tallykeeper, unlogged, before file_server; refused with a CSP that blocks it', () => {
+  const c = caddyConfig(validate({ ...base, live: true, analytics: true }, 'example.com'));
+  assert.match(c, /\tfile_server\n\n\thandle \/_tk\/\* \{\n\t\tlog_skip\n\t\treverse_proxy 127\.0\.0\.1:4380\n\t\}\n/);
+  assert.doesNotMatch(caddyConfig(validate({ ...base, live: true }, 'example.com')), /_tk/);
+  const csp = (v) => ({ ...base, analytics: true, headers: { 'Content-Security-Policy': v } });
+  assert.throws(() => validate(csp("default-src 'self'; script-src 'none'"), 'example.com'), /script-src 'self'/);
+  assert.throws(() => validate(csp("default-src 'self'; connect-src 'none'"), 'example.com'), /connect-src 'self'/);
+  validate(csp("default-src 'self'; script-src 'self'; connect-src 'self'"), 'example.com');
+  assert.throws(() => validate({ ...base, analytics: 'yes' }, 'example.com'), /true or false/);
 });
 
 test('bad values are refused', () => {

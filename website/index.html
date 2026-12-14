@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sitekeeper: hosting you can rebuild from git</title>
+<meta name="description" content="A small hosting platform kept in git: Hetzner DNS as YAML, one hardened Hetzner server with Caddy, and static deploys, all through one command-line tool. Written to be run by a coding agent, with a person approving anything risky.">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://sitekeeper.thomassidor.com/">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="brand"><img src="mark.svg" alt="" width="28" height="28"> sitekeeper</p>
+    <h1>Hosting you can rebuild from git.</h1>
+    <p class="lede">DNS zones as YAML, one hardened Hetzner server running Caddy, and static sites deployed in atomic releases. Every change goes through one command-line tool, <code>hostctl</code>, so the repository always describes the whole platform. It's written to be operated by a coding agent, with a person approving anything risky.</p>
+    <p class="cta">
+      <a class="button" href="https://github.com/thomassidor/sitekeeper">Source on GitHub</a>
+      <a class="button ghost" href="#start">Set one up</a>
+    </p>
+    <pre class="term" aria-label="Example: deploying a site with hostctl"><span class="p">$</span> hostctl deploy example.com --dir dist
+example.com: 17 files locally; live release 2026-12-13T19-57-17Z
+  5 to upload, 0 to remove, 12 unchanged
+  <span class="ok">Live:</span> release 2026-12-13T20-02-20Z
+  Removed old releases: 2026-12-10T19-55-01Z</pre>
+  </div>
+</header>
+
+<main>
+
+<section class="wrap" id="what">
+  <h2>What it does</h2>
+  <div class="grid">
+    <article>
+      <h3>DNS as YAML</h3>
+      <p>One file per zone. <code>dns plan</code> diffs it against Hetzner's DNS API, <code>dns apply</code> pushes it. Mail records (MX, SPF, DKIM, DMARC) need an explicit <code>--mail</code>.</p>
+    </article>
+    <article>
+      <h3>A server from a script</h3>
+      <p><code>bootstrap.sh</code> brings a fresh Ubuntu server into shape: keys-only SSH, root login off, a restricted deploy user, unattended upgrades, a firewall and a tightened Caddy.</p>
+    </article>
+    <article>
+      <h3>Deploys without rsync</h3>
+      <p>sha256 manifests decide what changed. Only those files go up, with <code>tar</code> over <code>ssh</code>, into a hardlinked release. Every file is checked, then a symlink switches atomically.</p>
+    </article>
+    <article>
+      <h3>Preview first</h3>
+      <p>A site with <code>live: false</code> is served only on the server's loopback, next to the live one. <code>site check --compare live</code> compares the two before you switch.</p>
+    </article>
+    <article>
+      <h3>A constrained Caddy</h3>
+      <p>Site configs are generated from <code>site.yaml</code> and installed by a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads.</p>
+    </article>
+    <article>
+      <h3>One health check</h3>
+      <p><code>hostctl health</code> looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services and backups. Exit code 1 if anything is off.</p>
+    </article>
+  </div>
+</section>
+
+<section class="wrap" id="zone">
+  <h2>A zone is a file</h2>
+  <p>Records live next to the code that pushes them, with comments that say why they're there. A change is a diff you can read before it reaches the nameservers.</p>
+  <div class="pair">
+    <pre class="code" aria-label="A zone file"><span class="c"># dns/example.com.yaml</span>
+<span class="k">zone:</span> example.com
+<span class="k">project:</span> sites
+<span class="k">ttl:</span> 3600
+<span class="k">records:</span>
+  <span class="c"># Docs, on the same server.</span>
+  - <span class="k">name:</span> docs
+    <span class="k">type:</span> CNAME
+    <span class="k">values:</span> [example.com.]
+  - <span class="k">name:</span> "@"
+    <span class="k">type:</span> MX
+    <span class="k">values:</span> ["10 mail.example.net."]</pre>
+    <pre class="term" aria-label="Planning and applying it"><span class="p">$</span> hostctl dns plan example.com
+example.com: 1 change(s)
+  <span class="ok">+</span> docs CNAME ttl=zone ["example.com."]
+<span class="p">$</span> hostctl dns apply example.com --yes
+example.com: 1 change(s)
+  + docs CNAME ttl=zone ["example.com."]
+  <span class="ok">done</span> + docs CNAME ttl=zone ["example.com."]</pre>
+  </div>
+</section>
+
+<section class="wrap" id="agent">
+  <h2>Made for an agent, with a person in charge</h2>
+  <p>The repository's <code>CLAUDE.md</code> is the agent's operating manual: how the platform is built, and the rules for changing it. It works just as well by hand.</p>
+  <ul class="ticks">
+    <li><strong>Everything through hostctl.</strong> No changes by hand on the server, in DNS or in Caddy. If the tool can't do something, it's extended in the repo first.</li>
+    <li><strong>Plan before apply.</strong> DNS changes are shown as a plan, and mail records are applied only after an explicit approval.</li>
+    <li><strong>A short leash for the deploy user.</strong> Its key can't tunnel or forward, and it may run only a few root helpers. Host keys are pinned in the repo.</li>
+    <li><strong>The person keeps the keys.</strong> Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.</li>
+  </ul>
+</section>
+
+<section class="wrap" id="commands">
+  <h2>The commands</h2>
+  <p>Node.js 20 or later, one dependency (<code>yaml</code>), no build step. Works on Linux and Windows alike.</p>
+  <dl class="cmds">
+    <dt><code>hostctl dns plan|apply|verify [zone]</code></dt>
+    <dd>Diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over.</dd>
+    <dt><code>hostctl server plan|apply|bootstrap</code></dt>
+    <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; print the commands that (re)run the bootstrap as root.</dd>
+    <dt><code>hostctl site add|install|check &lt;domain&gt;</code></dt>
+    <dd>Write a <code>site.yaml</code>, put its Caddy config on the server, fetch what the server answers.</dd>
+    <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt;</code></dt>
+    <dd>Upload the changed files as a new release, check every one, switch to it. Three releases are kept.</dd>
+    <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
+    <dd>Switch back to the release before.</dd>
+    <dt><code>hostctl health [--quiet]</code></dt>
+    <dd>Is everything all right? Read-only, and quiet unless something isn't.</dd>
+  </dl>
+</section>
+
+<section class="wrap" id="start">
+  <h2>Set one up</h2>
+  <ol class="steps">
+    <li>
+      <h3>Clone and check</h3>
+      <p><code>npm install</code>, <code>npm test</code>, copy <code>.env.example</code> to <code>.env</code> with a Hetzner API token per project, then <code>hostctl doctor</code>.</p>
+    </li>
+    <li>
+      <h3>Describe the server</h3>
+      <p>Fill in <code>server/server.yaml</code>, make a deploy key and an admin key, and pin the server's host keys in <code>server/known_hosts</code>.</p>
+    </li>
+    <li>
+      <h3>Bootstrap it</h3>
+      <p>Run <code>hostctl server bootstrap</code> and follow the commands it prints. The first run goes in as root and turns root login off at the end.</p>
+    </li>
+    <li>
+      <h3>Add zones and sites</h3>
+      <p>A zone file in <code>dns/</code>, then plan and apply. <code>site add</code>, <code>site install</code> and <code>deploy</code>; set <code>live: true</code> and install again to go live.</p>
+    </li>
+  </ol>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><a href="https://github.com/thomassidor/sitekeeper">github.com/thomassidor/sitekeeper</a> · This page is served by it · Built and run with <a href="https://claude.com/claude-code">Claude Code</a></p>
+  </div>
+</footer>
+
+</body>
+</html>

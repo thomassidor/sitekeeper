@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+'use strict';
+// hostctl for a configuration repo: this repo holds dns/, sites/, server/ and .env, and sitekeeper
+// itself is the submodule at sitekeeper/. Runs sitekeeper's hostctl with this repo as its configuration.
+process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..');
+require('../sitekeeper/bin/hostctl');

@@ -1,0 +1,10 @@
+# An app: tallykeeper, privacy-first analytics (github.com/thomassidor/tallykeeper), as an example.
+# One Node process with SQLite in /data. Its dashboard gets a site of its own (type: app), and tracked
+# sites proxy /_tk/* to it (analytics: true in their site.yaml).
+# Copy to server/apps/<name>/ in your configuration. Flat keys only: bootstrap.sh reads them with sed.
+name: tallykeeper
+port: 4380          # 127.0.0.1:<port> on the server, in 4300-4399; Caddy proxies to it
+uid: 10380          # the container runs as this uid (compose user:), owns /srv/apps/tallykeeper/data.
+                    # Not the image's 1000: on the server, 1000 is deploy.
+health: /healthz     # what hostctl health asks over https (expects 200 with a body)
+sqlite: tallykeeper.db   # in the data folder; backed up nightly with sqlite3 .backup
