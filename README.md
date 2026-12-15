@@ -245,8 +245,24 @@ nas/                   the Synology certificate script
 examples/              a zone, sites, server.yaml and an app to copy from (and what the tests use);
                        config-repo/ to start a configuration repo of your own
 docs/                  the mark and the README banners
-website/               the project's page (sitekeeper.thomassidor.com): plain HTML and CSS
+website/               the project's page (sitekeeper.thomassidor.com): plain HTML and CSS;
+                       related/ has the pictures of its Works well with cards (also in this README)
 ```
+
+## Related projects
+
+By the same maker, and made to work together.
+
+<table>
+<tr>
+<td width="96"><a href="https://tallykeeper.thomassidor.com/"><img src="website/related/tallykeeper.svg" width="80" alt="tallykeeper"></a></td>
+<td><a href="https://tallykeeper.thomassidor.com/"><b>tallykeeper</b></a>: Web analytics you host yourself, privacy- and GDPR-first: page views, referrers, goals and funnels, without cookies or personal data, so no consent banner.<br><i>Set analytics: true on a site, and sitekeeper sends /_tk/ to a tallykeeper app on the same server: visitor stats with no third party.</i></td>
+</tr>
+<tr>
+<td width="96"><a href="https://buildbox.thomassidor.com/"><img src="website/related/buildbox.svg" width="80" alt="buildbox"></a></td>
+<td><a href="https://buildbox.thomassidor.com/"><b>buildbox</b></a>: Claude Code, at home, while you're away: a Synology NAS container that keeps Remote Control running for every repo.<br><i>From a buildbox on your NAS, a Claude Code session on your phone can run hostctl and deploy a site.</i></td>
+</tr>
+</table>
 
 ## Status
 
