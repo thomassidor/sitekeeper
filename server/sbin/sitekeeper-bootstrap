@@ -31,7 +31,8 @@ main() {
   size=$(stat -c %s "$dir/bundle.tgz")
   [ "$size" -gt 0 ] || die "nothing on stdin"
   [ "$size" -le "$max" ] || die "over $max bytes on stdin"
-  fp=$(sha256sum "$dir/bundle.tgz" | cut -c1-8)
+  # 16 hex characters (64 bits): with 8, a bundle forged to match a real run's took minutes to find.
+  fp=$(sha256sum "$dir/bundle.tgz" | cut -c1-16)
 
   echo "Run $fp ($size bytes): waiting for approval in Duo Mobile (about a minute)."
   echo "Approve it only if the push names $fp."

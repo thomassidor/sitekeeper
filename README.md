@@ -80,7 +80,7 @@ A site is static, an app, or a domain that only redirects, with aliases, cache r
 
 ### Small apps
 
-One container per app: an image you publish, a port on 127.0.0.1, its own data folder, read-only, no capabilities. Deployed by tag with a health check and a way back, SQLite backed up nightly, secrets kept on the server only. `analytics: true` on a static site sends `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app.
+One container per app: an image you publish, a port on 127.0.0.1, its own data folder, read-only, no capabilities, limits on processes and memory, no way to the cloud's metadata service. Deployed by tag with a health check and a way back, SQLite backed up nightly, secrets kept on the server only. `analytics: true` on a static site sends `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app.
 
 </td>
 </tr>

@@ -1,7 +1,8 @@
 # Installed by bootstrap.sh into /etc/sitekeeper/apps/tallykeeper/ (root's, so deploy can't change
 # it); sitekeeper-app runs it. lib/apps.js checks its shape: one service, an image from
 # app_registry (server.yaml) with the tag sitekeeper-app sets, its port on 127.0.0.1 only, no host path
-# but the app's data folder, read-only, no capabilities, no new privileges.
+# but the app's data folder, read-only, no capabilities, no new privileges, limits on processes
+# and memory.
 services:
   tallykeeper:
     image: ghcr.io/thomassidor/tallykeeper:${TAG:?set by sitekeeper-app}
@@ -29,3 +30,6 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    # So it can't fork or eat the whole server if it goes wrong.
+    pids_limit: 256
+    mem_limit: 512m

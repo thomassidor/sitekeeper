@@ -38,8 +38,12 @@ Pin: release a=*
 Pin-Priority: -10
 EOF
 if ! command -v caddy >/dev/null; then
-  # Caddy from its own repository (Ubuntu's is years behind).
-  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  # Caddy from its own repository (Ubuntu's is years behind), its signing key pinned by fingerprint.
+  CADDY_KEY_FPR=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
+  CADDY_KEYRING=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o "$CADDY_KEYRING.new"
+  gpg --show-keys --with-colons "$CADDY_KEYRING.new" | grep -q "^fpr:::::::::$CADDY_KEY_FPR:" || die "Caddy's signing key isn't $CADDY_KEY_FPR"
+  mv "$CADDY_KEYRING.new" "$CADDY_KEYRING"
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
   chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
   apt-get update -q
@@ -298,6 +302,26 @@ else
 fi
 systemctl enable --now docker >/dev/null
 if id -nG deploy | tr ' ' '\n' | grep -qx docker; then gpasswd -d deploy docker; fi
+# Containers may not reach Hetzner's metadata service (169.254.169.254): it hands out the server's
+# details and any user data it was created with. DOCKER-USER is the chain Docker leaves to us; this
+# runs after each start of dockerd (PartOf), and adds the rule only if it isn't there.
+cat > /etc/systemd/system/sitekeeper-docker-metadata.service <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+[Unit]
+Description=sitekeeper: containers can't reach the cloud's metadata service
+After=docker.service
+PartOf=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254/32 -j DROP 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254/32 -j DROP'
+[Install]
+WantedBy=docker.service
+EOF
+systemctl daemon-reload
+systemctl enable sitekeeper-docker-metadata.service >/dev/null
+systemctl restart sitekeeper-docker-metadata.service
+iptables -C DOCKER-USER -d 169.254.169.254/32 -j DROP || die "containers can still reach 169.254.169.254 (no rule in DOCKER-USER)"
 
 log "Apps: server/apps/<name> -> /etc/sitekeeper/apps/<name> (root's), data in /srv/apps/<name>/data"
 install -d -m 755 -o root -g root /etc/sitekeeper /etc/sitekeeper/apps /srv/apps
