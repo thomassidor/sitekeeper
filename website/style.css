@@ -147,3 +147,62 @@ footer p { margin: 0; }
   .hero { padding: 40px 0 36px; }
   .term, .code { font-size: 0.78rem; padding: 14px 16px; }
 }
+
+/* Works well with: each card in the look of the project it points to
+   (tallykeeper's ink, paper and lime; buildbox's dark terminal and orange). */
+.related-intro { color: var(--muted); }
+.related {
+  display: grid; gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  margin-top: 1.2rem;
+}
+.rel {
+  display: flex; flex-direction: column;
+  border-radius: 14px; overflow: hidden; text-decoration: none;
+  background: var(--rel-bg); color: var(--rel-text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 12px 32px -16px rgb(0 0 0 / 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.rel:hover { transform: translateY(-3px); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 20px 40px -18px rgb(0 0 0 / 0.45); }
+.rel:focus-visible { outline: 3px solid var(--rel-accent); outline-offset: 3px; }
+.rel-art { height: 190px; overflow: hidden; display: grid; padding: 24px 24px 0; align-items: end; }
+.rel-body { display: flex; flex-direction: column; flex: 1; padding: 20px 22px 22px; }
+.rel-body p { margin: 0 0 10px; font-size: 0.93rem; color: var(--rel-muted); }
+.rel-body .rel-name {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 1.2rem; font-weight: 700; color: var(--rel-text);
+}
+.rel-body .rel-why { color: var(--rel-text); padding-left: 12px; border-left: 3px solid var(--rel-accent); }
+.rel-go {
+  margin-top: auto; align-self: flex-start;
+  padding: 9px 18px; border-radius: 10px; font-weight: 650; font-size: 0.93rem;
+  background: var(--rel-accent); color: var(--rel-on-accent);
+}
+.rel-go::after { content: " →"; }
+
+.rel-tk {
+  --rel-bg: #14213d; --rel-text: #f4f1e8; --rel-muted: #c3c8d6;
+  --rel-accent: #c9f24d; --rel-on-accent: #14213d;
+}
+.rel-shot {
+  width: 100%; border-radius: 10px 10px 0 0;
+  border: 1px solid #2a3a63; border-bottom: 0;
+  box-shadow: 0 -8px 30px -12px rgb(201 242 77 / 0.35);
+}
+
+.rel-bb {
+  --rel-bg: #12161f; --rel-text: #e9e4da; --rel-muted: #a7a297;
+  --rel-accent: #e8875b; --rel-on-accent: #12161f;
+  border: 1px solid #2a3344;
+}
+.rel-term {
+  margin: 0; padding: 16px 18px; align-self: end;
+  background: #1b2230; color: #e9e4da; border: 1px solid #2a3344; border-bottom: 0;
+  border-radius: 10px 10px 0 0; font: 0.84rem/1.75 var(--mono); overflow: hidden;
+}
+.rel-term .p { color: #e8875b; }
+.rel-term .ok { color: #7cc48a; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rel, .rel:hover { transition: none; transform: none; }
+}
