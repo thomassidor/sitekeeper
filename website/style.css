@@ -184,11 +184,26 @@ footer p { margin: 0; }
   --rel-bg: #14213d; --rel-text: #f4f1e8; --rel-muted: #c3c8d6;
   --rel-accent: #c9f24d; --rel-on-accent: #14213d;
 }
-.rel-shot {
-  width: 100%; border-radius: 10px 10px 0 0;
-  border: 1px solid #2a3a63; border-bottom: 0;
-  box-shadow: 0 -8px 30px -12px rgb(201 242 77 / 0.35);
+.tk-dash {
+  align-self: end; padding: 12px 14px 10px;
+  background: #0d1322; border: 1px solid #2a3a63; border-bottom: 0; border-radius: 10px 10px 0 0;
+  box-shadow: 0 -8px 30px -14px rgb(201 242 77 / 0.3);
+  font-variant-numeric: tabular-nums;
 }
+.tk-dash p { margin: 0; }
+.tk-head { font-size: 0.9rem; color: #f4f1e8; }
+.tk-live { color: #c3c8d6; font-size: 0.8rem; margin-left: 6px; }
+.tk-live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #c9f24d; }
+.tk-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 8px; }
+.tk-tiles p { display: flex; flex-direction: column; padding: 5px 10px 6px; background: #151c2e; border: 1px solid #26304a; border-radius: 8px; }
+.tk-tiles span { font-size: 0.72rem; color: #c3c8d6; }
+.tk-tiles b { font-size: 1.15rem; line-height: 1.2; color: #f4f1e8; letter-spacing: -0.02em; }
+.tk-tiles i { font-style: normal; font-size: 0.72rem; color: #5fd47a; }
+.tk-chart { display: block; width: 100%; height: 40px; }
+.tk-chart polyline { fill: none; stroke-width: 1.75; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.tk-pv { stroke: #e76624; }
+.tk-v { stroke: #338ced; }
+.tk-area { fill: #338ced; opacity: 0.16; }
 
 .rel-bb {
   --rel-bg: #12161f; --rel-text: #e9e4da; --rel-muted: #a7a297;
