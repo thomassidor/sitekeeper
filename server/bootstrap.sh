@@ -183,7 +183,7 @@ rm -f /etc/sudoers.d/deploy.new
 
 log "Duo (optional, duo_user in server.yaml): bootstrap runs an agent starts wait for approval in Duo Mobile"
 # On: a `bootstrap` user whose keys (authorized_keys.bootstrap) can only `sudo -n sitekeeper-bootstrap`,
-# which shows the run's fingerprint and runs bootstrap.sh only after duo_user approves a push naming it.
+# which runs bootstrap.sh only after duo_user approves a push (the push doesn't name the run).
 # Off (no duo_user): that user gets no keys and no sudo, and the Duo keys are deleted. Nothing else uses
 # Duo: no PAM module, no ForceCommand, and /etc/duo stays as the package has it.
 DUO_USER="$(sed -n 's/^duo_user: *\([A-Za-z0-9._@-]*\).*/\1/p' "$HERE/server.yaml")"
@@ -233,7 +233,7 @@ skey = $DUO_SKEY
 host = $DUO_HOST
 ; Duo unreachable means no, not yes.
 failmode = secure
-; The push shows the command, and with it the run's fingerprint.
+; Sends the command, with the run's fingerprint, to Duo (Duo Mobile doesn't show it in the push).
 pushinfo = yes
 prompts = 1
 EOF

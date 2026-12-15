@@ -111,7 +111,7 @@ example.com: 1 change(s)
     <li><strong>Plan before apply.</strong> DNS changes are shown as a plan, and mail records are applied only after an explicit approval.</li>
     <li><strong>A short leash for the deploy user.</strong> Its key can't tunnel or forward, and it may run only a few root helpers. Host keys are pinned in the repo.</li>
     <li><strong>The person keeps the keys.</strong> Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.</li>
-    <li><strong>Root only with their approval.</strong> Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile, in a push that names the same fingerprint the agent shows.</li>
+    <li><strong>Root only with their approval.</strong> Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile. The push doesn't say which run it is, so approving it trusts the agent's machine.</li>
   </ul>
 </section>
 

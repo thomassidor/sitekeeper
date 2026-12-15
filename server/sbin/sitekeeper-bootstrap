@@ -5,8 +5,10 @@
 # key can do (authorized_keys.bootstrap, a forced command): `sudo -n` this, with server/ packed as a
 # gzipped tar on stdin (lib/bundle.js, `hostctl server bootstrap --duo`).
 #
-# Order: read the bundle, show its fingerprint, ask Duo (a push to the duo_user's phone naming the same
-# fingerprint; denied, timed out or Duo unreachable all stop here), and only then unpack and run it.
+# Order: read the bundle, show and log its fingerprint, ask Duo (a push to the duo_user's phone; denied,
+# timed out or Duo unreachable all stop here), and only then unpack and run it. The push doesn't name the
+# run: Duo Mobile shows only the application, time and user, not pushinfo's command. So an approval trusts
+# whoever holds the bootstrap key; the fingerprint tells runs apart afterwards, in the log.
 # Everything is in main(), so bash has read the whole file before bootstrap.sh replaces it.
 set -euo pipefail
 
@@ -35,10 +37,11 @@ main() {
   fp=$(sha256sum "$dir/bundle.tgz" | cut -c1-16)
 
   echo "Run $fp ($size bytes): waiting for approval in Duo Mobile (about a minute)."
-  echo "Approve it only if the push names $fp."
+  echo "Approve the push only if you asked for this run just now."
   note "$fp: $size bytes, asking Duo"
-  # Headless (stdin isn't a terminal), so login_duo sends a push at once. pushinfo puts the command,
-  # and with it the fingerprint, in the push. It runs the command only when approved; failmode=secure
+  # Headless (stdin isn't a terminal), so login_duo sends a push at once. pushinfo sends the command,
+  # and with it the fingerprint, to Duo, though Duo Mobile doesn't show it (seen 2026-12-15). It runs
+  # the command only when approved; failmode=secure
   # in the config turns "Duo unreachable" into a no.
   local since
   since=$(date +%s)
