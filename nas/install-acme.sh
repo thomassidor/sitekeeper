@@ -9,7 +9,7 @@
 #
 # What it does:
 # 1. Installs acme.sh at a pinned release in /usr/local/share/acme.sh, after checking the sha256 of
-#    the three files it relies on. Its config (account key, Hetzner token, certificates) goes in
+#    the three files it relies on, and of the release as a whole. Its config (account key, Hetzner token, certificates) goes in
 #    /usr/local/etc/acme.sh, readable by root only. Both are on the system partition, so renewals
 #    work even before an encrypted volume is unlocked.
 # 2. Asks for a Hetzner API token, without echo, unless acme.sh has it. Use a token for a Hetzner
@@ -27,6 +27,9 @@ VERSION=3.1.8   # tag commit 7aa68c6f06b64e2f691281386e2cdf1dc6b3850c
 SUMS='b605e8d65db2002d4c54d1f065d67c3317b7758cf1fe2ebb61bbefc5635d2c7b  acme.sh
 2c5cb73150228ac7500026a071896ef3bad887192e95914965cbfd2da6af3553  dnsapi/dns_hetznercloud.sh
 aba67f605a5d1b30925b9b33a171b9cdcc522de64c0c601dbcc0093b5d08bb22  deploy/synology_dsm.sh'
+# And the whole tag, every file (the installer copies all of them): the sha256 of their sha256sums,
+# sorted by name. Taken 2026-12-15 from a download whose three files above matched.
+TREE_SUM=5ef1345522ca48953e00f48e79f74b0daccdaa5999187c688e175f286d3c674c
 HOME_DIR=/usr/local/share/acme.sh
 CONF_DIR=/usr/local/etc/acme.sh
 # Earlier certificates (by their first name), no longer renewed once the new one is in DSM.
@@ -68,6 +71,8 @@ else
   curl -fsSL -o "$work/acme.tar.gz" "https://github.com/acmesh-official/acme.sh/archive/refs/tags/$VERSION.tar.gz"
   tar -xzf "$work/acme.tar.gz" -C "$work"
   (cd "$work/acme.sh-$VERSION" && printf '%s\n' "$SUMS" | sha256sum -c -) || die "checksums don't match; nothing installed"
+  tree=$(cd "$work/acme.sh-$VERSION" && find . -type f -exec sha256sum {} + | LC_ALL=C sort -k2 | sha256sum | cut -c1-64)
+  [ "$tree" = "$TREE_SUM" ] || die "the release's files aren't the ones pinned (sum $tree); nothing installed"
   mkdir -p "$CONF_DIR" && chmod 700 "$CONF_DIR"
   # DSM mounts /tmp noexec, so the installer runs through sh rather than as ./acme.sh.
   (cd "$work/acme.sh-$VERSION" && sh ./acme.sh --install --nocron --no-profile --home "$HOME_DIR" --config-home "$CONF_DIR")

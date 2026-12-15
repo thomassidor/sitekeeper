@@ -40,8 +40,8 @@ function server(files) {
 const run = (d, input, args = []) => spawnSync('bash', [path.join(d, 'script'), ...args], { input, encoding: 'utf8', env: { ...process.env, PATH: `${d}/bin:${process.env.PATH}` } });
 
 test('the fingerprint is the start of the bundle\'s sha256', () => {
-  assert.match(fingerprint(Buffer.from('x')), /^[0-9a-f]{8}$/);
-  assert.strictEqual(fingerprint(Buffer.from('x')), '2d711642');
+  assert.match(fingerprint(Buffer.from('x')), /^[0-9a-f]{16}$/);
+  assert.strictEqual(fingerprint(Buffer.from('x')), '2d711642b726b044');
 });
 
 test('approved: shows the fingerprint, puts it in the push and runs bootstrap.sh', { skip: !usable && 'needs root and flock' }, () => {

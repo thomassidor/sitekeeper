@@ -20,6 +20,8 @@ const good = () => ({
       tmpfs: ['/tmp'],
       cap_drop: ['ALL'],
       security_opt: ['no-new-privileges:true'],
+      pids_limit: 256,
+      mem_limit: '512m',
     },
   },
 });
@@ -57,6 +59,10 @@ test('compose files that would give a container the host are refused', () => {
     [(d) => { d.services.demo.build = '.'; }, /build/],
     [(d) => { d.services.other = d.services.demo; }, /exactly one service/],
     [(d) => { d.volumes = { x: {} }; }, /top/],
+    [(d) => { delete d.services.demo.pids_limit; }, /pids_limit/],
+    [(d) => { d.services.demo.pids_limit = -1; }, /pids_limit/],
+    [(d) => { delete d.services.demo.mem_limit; }, /mem_limit/],
+    [(d) => { d.services.demo.mem_limit = '0'; }, /mem_limit/],
   ];
   for (const [change, why] of bad) {
     const d = good();

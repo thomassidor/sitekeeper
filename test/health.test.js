@@ -89,9 +89,9 @@ test('the newest finished backup of this server counts', () => {
 
 const SECONDS = 1796990000;
 const lines = {
-  now: SECONDS, disk: 7, inodes: 3, memory: 87, ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0',
+  now: SECONDS, disk: 7, inodes: 3, memory: 87, ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0', current: 'read0',
 };
-const UNITS = ['caddy', 'ssh', 'ufw', 'unattended-upgrades', 'apt-daily-upgrade.timer'];
+const UNITS = ['caddy', 'ssh', 'ufw', 'unattended-upgrades', 'apt-daily-upgrade.timer', 'sitekeeper-docker-metadata'];
 const report = (change = {}, units = {}, failed = []) => [
   ...Object.entries({ ...lines, ...change }).map(([k, v]) => `${k}\t${v}`),
   ...UNITS.map((u) => `unit\t${u} ${units[u] || 'active'}`),
@@ -115,12 +115,13 @@ test('each server problem is reported once', () => {
   one(inside({ upgraded: SECONDS - 9 * 86400 }), 'fail automatic updates');
   one(inside({ reboot: SECONDS - 3 * 86400 }), 'warn a reboot');
   one(inside({ links: 'read1' }), 'fail 1 symlink');
+  one(inside({ current: 'read1' }), 'fail 1 site with a current');
   one(inside({}, { caddy: 'failed' }, ['caddy.service']), 'fail caddy');
   one(inside({}, {}, ['certbot.service']), 'warn failed on the server: certbot.service');
 });
 
 test('what couldn\'t be read is never reported as fine', () => {
-  for (const k of ['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links']) assert.strictEqual(inside({ [k]: '' }).length, 1, k);
+  for (const k of ['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links', 'current']) assert.strictEqual(inside({ [k]: '' }).length, 1, k);
   assert.strictEqual(inside({ links: '0' }).length, 1); // find was refused
   const nothing = h.serverInside(h.serverFacts(''));
   assert.ok(nothing.length > 5);
@@ -132,4 +133,35 @@ test('ports at home: closed is fine, open or unknown isn\'t', () => {
   assert.strictEqual(h.homePorts(`ip 192.0.2.1\n${closed}\n`).level, 'ok');
   assert.strictEqual(h.homePorts(`ip 192.0.2.1\n${closed.replace('closed 80', 'open 80')}\n`).level, 'warn');
   assert.strictEqual(h.homePorts('ip \n').level, 'warn');
+});
+
+test('the server script counts a current that leaves its releases, and nothing else', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-current-'));
+  const part = h.SERVER_SCRIPT.slice(h.SERVER_SCRIPT.indexOf('odd=0'));
+  const count = () => {
+    const r = spawnSync('bash', ['-c', `p() { printf '%s\\t%s\\n' "$1" "$2"; }\n${part.replace(/\/srv\/sites\//g, `${root}/`)}`], { encoding: 'utf8' });
+    return h.serverFacts(r.stdout).current;
+  };
+  const site = (name, target) => {
+    fs.mkdirSync(path.join(root, name, 'releases', '2026-12-10T08-53-00Z'), { recursive: true });
+    if (target) fs.symlinkSync(target, path.join(root, name, 'current'));
+  };
+  try {
+    assert.strictEqual(count(), 'read0'); // no sites
+    site('a.example', 'releases/2026-12-10T08-53-00Z');
+    site('b.example'); // never deployed
+    assert.strictEqual(count(), 'read0');
+    site('c.example', '/var/lib/caddy');
+    site('d.example', 'releases/../../c.example');
+    site('e.example', 'releases/2026-12-11T00-00-00Z'); // gone
+    fs.symlinkSync('/etc', path.join(root, 'f.example'));
+    fs.mkdirSync(path.join(root, 'g.example', 'current'), { recursive: true }); // a folder, not a link
+    assert.strictEqual(count(), 'read5');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
