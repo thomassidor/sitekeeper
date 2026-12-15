@@ -116,7 +116,7 @@ records:
 
 ## Hetzner DNS API (Cloud API, `https://api.hetzner.cloud/v1`)
 
-Taken from the official `hcloud` Python client (v2.28). Check anything not verified below against https://docs.hetzner.cloud before relying on it.
+The endpoints hostctl uses. For anything else, check https://docs.hetzner.cloud first.
 
 - `GET /zones/{id_or_name}`: the zone, including `authoritative_nameservers.assigned`
 - `POST /zones` `{name, mode: "primary", ttl?, zonefile?}`: create, optionally from a zone file
@@ -126,7 +126,7 @@ Taken from the official `hcloud` Python client (v2.28). Check anything not verif
 - `POST /zones/{z}/rrsets/{name}/{type}/actions/set_records` `{records}`
 - `POST /zones/{z}/rrsets/{name}/{type}/actions/change_ttl` `{ttl}`
 - `DELETE /zones/{z}/rrsets/{name}/{type}`
-- **Verified on the live API (December 2026):**
+- **Quirks to rely on:**
   - The apex is named `@`, and in rrset paths it must stay `@` (`%40` gives a 404).
   - TXT values are zone-file quoted (`"\"v=spf1 ...\""`). Values over 255 characters are several quoted strings in one value (`"..." "..."`), which round-trip unchanged.
   - `meta.pagination.next_page` is null on the last page.

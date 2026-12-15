@@ -15,6 +15,24 @@ example.com: 17 files locally; live release 2026-12-13T19-57-17Z
   Removed old releases: 2026-12-10T19-55-01Z
 ```
 
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph local["Your machine (Linux or Windows)"]
+    repo["git repo<br/>dns/ · sites/ · server/"] --> hostctl
+  end
+  subgraph srv["One Hetzner server (Ubuntu)"]
+    caddy["Caddy (HTTPS)"] --> files["static sites<br/>/srv/sites/…/current"]
+    caddy --> apps["apps<br/>containers on 127.0.0.1"]
+  end
+  hostctl -- "HTTPS: zones, firewall, backups" --> api["Hetzner Cloud API<br/>DNS and server settings"]
+  hostctl -- "SSH as deploy: releases,<br/>Caddy configs, app tags" --> srv
+  visitors(("visitors")) --> caddy
+```
+
+You edit a file in the repo and run `hostctl`, which checks it, shows the plan where there is one (DNS, server settings), and applies it. The server never pulls from git, and nothing on it is changed by hand.
+
 ## What it does
 
 <table>
@@ -23,14 +41,14 @@ example.com: 17 files locally; live release 2026-12-13T19-57-17Z
 
 ### DNS as YAML
 
-One file per zone in `dns/`. `dns plan` diffs it against Hetzner's DNS API, `dns apply` pushes it. Mail records (MX, SPF, DKIM, DMARC) need an explicit `--mail`. `dns verify` compares the old and new nameservers' authoritative answers before you switch a domain over.
+One file per zone in `dns/`. `dns plan` diffs it against Hetzner's DNS API and `dns apply` pushes it. Mail records (MX, SPF, DKIM, DMARC) need an explicit `--mail`. Before you move a domain, `dns verify` compares the old and new nameservers' answers.
 
 </td>
 <td width="50%" valign="top">
 
 ### A server from a script
 
-`server/bootstrap.sh` brings a fresh Ubuntu server into shape: keys-only SSH, root login off, a restricted `deploy` user, your own user (`admin` unless you name it) with its own key and a sudo password, unattended upgrades with automatic reboots (Caddy included), ufw and a tightened Caddy. `hostctl server plan|apply` keeps the Hetzner side (name, backups, delete protection, Cloud Firewall) in line with `server/server.yaml`.
+`server/bootstrap.sh` brings a fresh Ubuntu server into shape: keys-only SSH, no root login, a restricted `deploy` user, your own user with a sudo password, automatic updates and reboots, a firewall and a tightened Caddy. `hostctl server plan|apply` keeps the Hetzner side (backups, delete protection, Cloud Firewall) in line with `server/server.yaml`.
 
 </td>
 </tr>
@@ -39,7 +57,7 @@ One file per zone in `dns/`. `dns plan` diffs it against Hetzner's DNS API, `dns
 
 ### Deploys without rsync
 
-sha256 manifests decide what changed. Only those files go up, with `tar` over `ssh`, into a hardlinked release. Every file is checked on the server, then a `current` symlink switches atomically. Three releases are kept, and `hostctl rollback` switches back. Works from Windows as well as Linux.
+sha256 manifests decide what changed. Only those files go up, with `tar` over `ssh`, into a hardlinked copy of the live release. Every file is checked on the server, then a `current` symlink switches atomically. Three releases are kept, and `hostctl rollback` switches back.
 
 </td>
 <td valign="top">
@@ -55,22 +73,34 @@ A site with `live: false` is served only on the server's `127.0.0.1:8080`, next 
 
 ### A constrained Caddy
 
-A site is static, an app, or a domain that only redirects, with aliases, cache rules, headers and 301s for old paths, all in `sites/<domain>/site.yaml`. Caddy configs are generated from it and installed by `sitekeeper-caddy`, a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads. Caddy's admin API is a Unix socket only Caddy can use.
+A site is static, an app, or a domain that only redirects, with aliases, cache rules, headers and 301s for old paths, all in `sites/<domain>/site.yaml`. The Caddy config is generated from it and installed by a root helper that accepts only files shaped the way hostctl writes them.
 
 </td>
 <td valign="top">
 
+### Small apps
+
+One container per app: an image you publish, a port on 127.0.0.1, its own data folder, read-only, no capabilities. Deployed by tag with a health check and a way back, SQLite backed up nightly, secrets kept on the server only. `analytics: true` on a static site sends `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
 ### One health check
 
-`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, stray symlinks and backups. Exit code 1 if anything is off. It can check a Synology NAS too.
+`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services and backups, and a Synology NAS if you have one. Exit code 1 if anything is off.
+
+</td>
+<td valign="top">
+
+### Moving in
+
+`hostctl nordicway export` takes a read-only copy of a cPanel account, and `dns import` turns its zones into YAML. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
 
 </td>
 </tr>
 </table>
-
-Apps: small containers (one image, a port on 127.0.0.1, its data folder, read-only, no capabilities) that Caddy proxies to, deployed by tag with a health check and a way back, their SQLite databases backed up nightly. `hostctl app deploy|rollback|status|logs|backup|secret`. A static site with `analytics: true` proxies `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app on the same server, left out of the access log.
-
-Extras: `hostctl nordicway export` takes a read-only export of a cPanel account and `dns import` turns its zones into YAML, for moving off shared hosting. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
 
 ## A zone is a file
 
@@ -130,42 +160,78 @@ Run `bin/hostctl help` for every command. From PowerShell, use `bin\hostctl`.
 
 ## Set one up
 
-You need a Hetzner Cloud account with one API token per project (keeping a home domain in its own project limits what its token can touch), and an Ubuntu server at Hetzner. It was developed on Ubuntu 26.04.
+You need a Hetzner Cloud account, one API token per Hetzner project, and an Ubuntu server there (tested on Ubuntu 26.04). A domain whose token lives somewhere less trusted, such as a NAS at home, belongs in a project of its own.
 
-**1 · Clone and check**
+### 1. Clone and check
 
 ```
 npm install
 npm test
-cp .env.example .env               # add your Hetzner token(s)
-bin/hostctl doctor                 # checks the tokens and lists your zones and servers
+cp .env.example .env     # add your Hetzner token(s)
+bin/hostctl doctor       # checks the tokens, lists your zones and servers
 ```
 
-**2 · Describe the server.** Fill in `server/server.yaml` with your server's id, name, addresses and project. Make two SSH keys, `~/.ssh/sitekeeper_deploy` for hostctl and `~/.ssh/sitekeeper_admin` for you, and put their public halves in `server/authorized_keys` and `server/authorized_keys.admin`. Pin the server's host keys in `server/known_hosts`.
+### 2. Describe the server
 
-**3 · Bootstrap it.** Run `bin/hostctl server bootstrap` and follow the commands it prints. The first run goes in as root and turns root login off at the end.
+- Fill in `server/server.yaml`: the server's id, name, addresses and project (see `examples/server/server.yaml`).
+- Make two SSH keys: `~/.ssh/sitekeeper_deploy` for hostctl and one for yourself. Put their public halves in `server/authorized_keys` and `server/authorized_keys.admin`.
+- Pin the server's host keys in `server/known_hosts`.
 
-**4 · Add zones and sites.** Copy `examples/dns/example.com.yaml` to `dns/`, or run `hostctl dns pull <zone>` for one that's already at Hetzner, then `dns plan` and `dns apply`. Add a site with `hostctl site add <domain>` (see `examples/sites/`), then `site install` and `deploy`. Set `live: true` and run `site install` again to put it on its real address. Run `hostctl check` after any change. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
+### 3. Bootstrap it
 
-**5 · Optional: keep your configuration in a repo of its own.** So you can follow this repo's improvements without mixing your setup into it: make a repo holding `dns/`, `sites/`, `server/` (`server.yaml`, `authorized_keys*`, `known_hosts`, `apps/`) and `.env`, with this repo as a submodule and the files in `examples/config-repo/` (a `bin/hostctl` that runs this one with your repo as its configuration, a `.gitignore` and a `CLAUDE.md`):
+Run `bin/hostctl server bootstrap` and follow the commands it prints. The first run logs in as root and turns root login off at the end. Later runs use `--run`, as your own user.
+
+### 4. Add zones and sites
+
+```
+cp examples/dns/example.com.yaml dns/    # or: hostctl dns pull <zone>
+bin/hostctl dns plan
+bin/hostctl dns apply <zone>
+
+bin/hostctl site add <domain>            # writes sites/<domain>/site.yaml, live: false
+bin/hostctl site install <domain>
+bin/hostctl deploy <domain> --dir dist   # then set live: true and site install again
+```
+
+Run `bin/hostctl check` after any change. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
+
+### 5. Optional: your configuration in a repo of its own
+
+This lets you follow sitekeeper's improvements without mixing your setup into it. Your repo holds `dns/`, `sites/`, `server/` and `.env`, with sitekeeper as a submodule:
 
 ```
 git submodule add https://github.com/thomassidor/sitekeeper sitekeeper
 (cd sitekeeper && npm ci)
-cp -r sitekeeper/examples/config-repo/. .
+cp -r sitekeeper/examples/config-repo/. .   # bin/hostctl, .gitignore, CLAUDE.md
 bin/hostctl doctor
 ```
 
-Updating is `git submodule update --remote sitekeeper` and a commit. `bootstrap.sh` and the helpers come from the submodule, everything else in `server/` from your repo.
+To update: `git submodule update --remote sitekeeper`, then commit. `bootstrap.sh` and its helpers come from the submodule; everything else in `server/` comes from your repo.
 
-**6 · Optional: let the agent start the bootstrap.** If you'd like an agent to run the bootstrap when you're away from a terminal, it can, behind an approval on your phone through [Duo](https://duo.com) (Duo Free is enough). The agent runs `hostctl server bootstrap --duo`, which sends `server/` to the server and prints a short fingerprint. The server sends a push to Duo Mobile naming the same fingerprint, and runs the bootstrap only if you approve. Denied, unanswered, or Duo unreachable: nothing runs.
+### 6. Optional: let the agent start the bootstrap
+
+An agent can run the bootstrap while you're away from a terminal, but only after you approve it on your phone with [Duo](https://duo.com) (Duo Free is enough).
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant S as Server
+  participant P as Your phone (Duo Mobile)
+  A->>S: hostctl server bootstrap --duo (sends server/)
+  S-->>A: fingerprint 1a2b…
+  S->>P: push naming "sitekeeper bootstrap run 1a2b…"
+  P-->>S: approve
+  S->>S: run bootstrap.sh as root
+```
+
+Denied, unanswered, or Duo unreachable: nothing runs. To set it up:
 
 - In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application".
 - Set `duo_user:` in `server/server.yaml` to that user's name.
-- Make a key on the machine the agent runs on (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
-- Run the bootstrap yourself once (`--run`). It installs Duo Unix from Duo's repository and asks for the application's integration key, secret key and API hostname, which stay on the server.
+- On the agent's machine, make a key (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
+- Run the bootstrap yourself once (`--run`). It installs Duo Unix and asks for the application's keys and API hostname, which stay on the server.
 
-The `bootstrap` user's key can start this one command and nothing else, and Duo is used for nothing else on the server. Approve only a run you asked for: whoever controls the agent's machine chooses what is sent, and the fingerprint is how you see that it's the run you were shown. Remove `duo_user` and bootstrap again to turn it off.
+The `bootstrap` key can start this one command and nothing else. Approve only a run you asked for, and only if the push names the fingerprint the agent showed you: whoever controls the agent's machine chooses what is sent. To turn it off, remove `duo_user` and bootstrap again.
 
 ## Layout
 
