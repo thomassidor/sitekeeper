@@ -54,6 +54,20 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.01em; }
 h2 { font-size: 1.6rem; margin: 0 0 0.8rem; }
 h3 { font-size: 1.05rem; margin: 0 0 0.35rem; }
 
+/* The bar back to the maker's site, at the top of each of their sites */
+.ts-bar { background: var(--bg-2); border-bottom: 1px solid var(--line); font: 13px/1 var(--sans); }
+.ts-bar a {
+  display: inline-flex; align-items: center; gap: 6px; padding: 9px 0;
+  color: var(--muted); text-decoration: none;
+}
+.ts-bar em { font-style: normal; }
+.ts-bar strong { color: var(--text); font-weight: 600; }
+.ts-bar span { transition: transform 0.15s ease; }
+.ts-bar a:hover strong { color: var(--accent); }
+.ts-bar a:hover span { transform: translateX(-2px); }
+@media (prefers-color-scheme: dark) { .ts-bar { background: var(--term-bg); } }
+@media (prefers-reduced-motion: reduce) { .ts-bar span { transition: none; } }
+
 /* Hero */
 .hero {
   padding: 56px 0 48px;
