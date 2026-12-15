@@ -139,7 +139,7 @@ example.com: 1 change(s)
 - 🟠 **Plan before apply.** DNS changes are shown as a plan, and mail records are applied only after an explicit approval.
 - 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the Caddy and app helpers. Host keys are pinned in the repo.
 - 🟠 **The person keeps the keys.** Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.
-- 🟠 **Root only with the person's approval.** Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile, in a push that shows the same fingerprint the agent shows.
+- 🟠 **Root only with the person's approval.** Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile. The push doesn't say which run it is, so approving it trusts the agent's machine.
 
 ## The commands
 
@@ -218,8 +218,8 @@ sequenceDiagram
   participant S as Server
   participant P as Your phone (Duo Mobile)
   A->>S: hostctl server bootstrap --duo (sends server/)
-  S-->>A: fingerprint 1a2b…
-  S->>P: push naming "sitekeeper bootstrap run 1a2b…"
+  S-->>A: run 1a2b…: waiting for approval
+  S->>P: push "Are you logging in to UNIX Application?"
   P-->>S: approve
   S->>S: run bootstrap.sh as root
 ```
@@ -231,7 +231,7 @@ Denied, unanswered, or Duo unreachable: nothing runs. To set it up:
 - On the agent's machine, make a key (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
 - Run the bootstrap yourself once (`--run`). It installs Duo Unix and asks for the application's keys and API hostname, which stay on the server.
 
-The `bootstrap` key can start this one command and nothing else. Approve only a run you asked for, and only if the push names the fingerprint the agent showed you: whoever controls the agent's machine chooses what is sent. To turn it off, remove `duo_user` and bootstrap again.
+The `bootstrap` key can start this one command and nothing else, and only one run can wait for approval at a time. The push doesn't say which run it is (Duo Mobile shows only the application, time and user), so approving one trusts whoever controls the agent's machine, which chooses what is sent. Approve only a run you just asked for, and deny any push you didn't expect: someone else has the key. The run's fingerprint (the start of the bundle's sha256) is printed and logged on the server (`/var/log/sitekeeper-bootstrap.log`) to tell runs apart afterwards. To turn it off, remove `duo_user` and bootstrap again.
 
 ## Layout
 
