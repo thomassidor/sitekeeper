@@ -152,7 +152,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
 | `hostctl deploy <domain> --dir <build>` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
-| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. `app secret` sets a secret on the server only. |
+| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. `app secret` sets a secret on the server only; `app login <user>` logs the server in to your registry, for private images. |
 | `hostctl check` | Check the whole configuration locally: server, zones, sites and apps. |
 | `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
 
@@ -193,7 +193,7 @@ bin/hostctl site install <domain>
 bin/hostctl deploy <domain> --dir dist   # then set live: true and site install again
 ```
 
-Run `bin/hostctl check` after any change. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
+Run `bin/hostctl check` after any change. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`. The server pulls images without a login. For a private image, make a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`) and give it to the server once: `hostctl app login <user>`, with the token on stdin. It's kept in root's Docker config there (mode 600) and only pulls use it.
 
 ### 5. Optional: your configuration in a repo of its own
 
