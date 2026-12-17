@@ -1,6 +1,6 @@
 # The server's own state as JSON, for a dashboard to poll (server/sbin/sitekeeper-status writes it
 # every minute). Served only at https://status.example.com/<token>.json: the owner reads the path on
-# the server with `sudo sitekeeper-status path`. Everything else is a 404, and nothing is logged.
+# the server with `sudo sitekeeper-status path`. / is a 403 and everything else a 404, and nothing is logged.
 domain: status.example.com
 type: status
 live: false

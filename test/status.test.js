@@ -86,11 +86,11 @@ test('write and path need root; nothing else is a command', { skip: (skip || pro
   }
 });
 
-test('health expects a status site to answer 404 without the path', () => {
+test('health expects a status site to refuse / (403: its folder can\'t be listed)', () => {
   const site = { domain: 'status.example.com', type: 'status', aliases: [] };
   const [name] = h.siteNames(site);
-  assert.deepStrictEqual(name.expect, { status: 404 });
+  assert.deepStrictEqual(name.expect, { status: 403 });
   const ip = ['192.0.2.1'];
-  assert.strictEqual(h.siteAnswer(name.host, name.expect, { address: '192.0.2.1', status: 404 }, ip).level, 'ok');
+  assert.strictEqual(h.siteAnswer(name.host, name.expect, { address: '192.0.2.1', status: 403 }, ip).level, 'ok');
   assert.strictEqual(h.siteAnswer(name.host, name.expect, { address: '192.0.2.1', status: 200, bytes: 5 }, ip).level, 'fail');
 });
