@@ -131,6 +131,30 @@ example.com: 1 change(s)
   done + docs CNAME ttl=zone ["example.com."]
 ```
 
+## The server's status as JSON
+
+Every minute, `sitekeeper-status` (a root timer that bootstrap sets up) writes the server's state to one file. A site with `type: status` serves it only at `https://<domain>/<token>.json`. The token is made on the server and stays there: `sudo sitekeeper-status path` shows the path. `/` answers 403 and every other path 404, nothing is logged, and the file is never cached. Copy `examples/sites/status.example.com` to start, and add `Access-Control-Allow-Origin: "*"` to its headers if a page on another origin fetches it.
+
+A number the server couldn't read is `null`. Rates are averages over the minute since the previous run, so they're `null` on the first run after a boot.
+
+| Field | What it is |
+|---|---|
+| `server`, `time`, `unix` | The server's name and when the file was written (ISO 8601 UTC, and Unix seconds). If `time` is more than a few minutes old, or nothing answers, treat the server as down. |
+| `level` | `ok`, `warn` (look at it, or it couldn't be checked) or `fail` (broken or about to be), with the same limits as `hostctl health`'s server checks. |
+| `problems` | `[{level, text}]`: what made the level, in words. Empty when it's `ok`. |
+| `uptime`, `load`, `cpus` | Seconds since boot; the 1, 5 and 15 minute load averages; the number of CPUs. |
+| `cpu` | `usage_percent`, `iowait_percent` (waiting on the disk) and `steal_percent` (taken by other guests on the host). |
+| `memory` | `total_mb`, `used_mb`, `free_percent` (available memory), `swap_total_mb`, `swap_used_mb`. |
+| `disk` | The root file system: `total_gb`, `used_percent`, `inodes_used_percent`. |
+| `disk_io` | `read_bytes_per_s`, `write_bytes_per_s` on the root disk. |
+| `network` | `interface` (the default route's), `rx_bytes_per_s`, `tx_bytes_per_s`, and `rx_total_bytes`, `tx_total_bytes` since boot. |
+| `processes`, `tcp_connections` | How many processes are running, and how many TCP connections are established. |
+| `system` | `os`, `kernel`, and `booted` (Unix seconds). |
+| `updates` | `waiting` and `security`: packages waiting to be upgraded. `last_success`: when unattended upgrades last succeeded (Unix seconds). |
+| `reboot_pending_since`, `clock_synced` | When a reboot became needed (Unix seconds, or `null` if none is; it happens at 04:30), and whether the clock is synchronized. |
+| `services`, `failed_units` | The state of each service sitekeeper needs (`active` when fine), and any systemd unit that failed. |
+| `apps` | Per app: `state` (`healthy`, `starting`, `unhealthy`, `exited`, `missing` or `not-deployed`), `cpu_percent` and `memory_mb`. |
+
 ## Made for an agent, with a person in charge
 
 [`CLAUDE.md`](CLAUDE.md) is the agent's operating manual: how the platform is built, and the rules for changing it.
@@ -193,7 +217,7 @@ bin/hostctl site install <domain>
 bin/hostctl deploy <domain> --dir dist   # then set live: true and site install again
 ```
 
-Run `bin/hostctl check` after any change. For the server's status as JSON, copy `examples/sites/status.example.com`: it's served only at `https://<domain>/<token>.json`, and `sudo sitekeeper-status path` on the server shows the path. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
+Run `bin/hostctl check` after any change. For the server's status as JSON, copy `examples/sites/status.example.com` (see [The server's status as JSON](#the-servers-status-as-json)). For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
 
 ### 5. Optional: your configuration in a repo of its own
 
