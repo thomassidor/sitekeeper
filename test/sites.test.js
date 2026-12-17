@@ -113,3 +113,15 @@ test('deploy changes: new, changed, removed, unchanged', () => {
   const next = { 'a.html': { sha256: '1' }, 'b.css': { sha256: '9' }, 'new.js': { sha256: '4' } };
   assert.deepStrictEqual(changes(next, live), { upload: ['b.css', 'new.js'], remove: ['old.js'], unchanged: 1 });
 });
+
+test('a status site serves only /srv/status, unlogged and uncached, and has nothing else', () => {
+  const doc = { domain: 'status.example.com', type: 'status', live: true, headers: { 'Access-Control-Allow-Origin': '*' } };
+  const c = caddyConfig(validate(doc, 'status.example.com'));
+  assert.match(c, /^status\.example\.com \{\n\troot \* \/srv\/status\n\tfile_server\n\theader Cache-Control "no-store"\n/m);
+  assert.match(c, /\t\tAccess-Control-Allow-Origin "\*"\n/);
+  assert.doesNotMatch(c, /\blog\b|access\.log/); // the file's path is its secret
+  assert.match(c, /^http:\/\/status\.example\.com \{\n\theader -Server\n\tredir https:\/\/status\.example\.com\{uri\} permanent\n\}/m);
+  for (const k of ['aliases', 'cache', 'redirects', 'analytics', 'app', 'spa']) {
+    assert.throws(() => validate({ ...doc, [k]: k === 'aliases' ? ['www.status.example.com'] : true }, 'status.example.com'), /a status site has no/);
+  }
+});

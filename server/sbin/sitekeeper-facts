@@ -1,0 +1,42 @@
+#!/bin/bash
+# sitekeeper-facts: what the server knows about itself, one "key<TAB>value" line per fact. Read-only.
+# `hostctl health` sends this file over ssh and runs it as deploy (lib/health.js judges the lines);
+# sitekeeper-status runs the copy bootstrap.sh installs, as root, every minute. A fact that can't be
+# read is left empty, never guessed.
+export LC_ALL=C
+# The services that must be running (lib/health.js reads this line too).
+UNITS="caddy ssh ufw unattended-upgrades apt-daily-upgrade.timer sitekeeper-docker-metadata sitekeeper-status.timer"
+now=$(date +%s)
+p() { printf '%s\t%s\n' "$1" "$2"; }
+p now "$now"
+p expected "$UNITS"
+p disk "$(df -P / | awk 'NR==2 {sub("%","",$5); print $5}')"
+p disksize "$(df -Pk / | awk 'NR==2 {printf "%d", $2/1048576}')"
+p inodes "$(df -Pi / | awk 'NR==2 {sub("%","",$5); print $5}')"
+p memory "$(awk '/^MemTotal/ {t=$2} /^MemAvailable/ {a=$2} END {if (t) printf "%d", a*100/t}' /proc/meminfo)"
+p memsize "$(awk '/^MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)"
+p up "$(awk '{printf "%d", $1}' /proc/uptime)"
+p load "$(awk '{print $1, $2, $3}' /proc/loadavg)"
+p cpus "$(nproc 2>/dev/null)"
+for u in $(systemctl --failed --plain --no-legend | awk '{print $1}'); do p failed "$u"; done
+for u in $UNITS; do p unit "$u $(systemctl is-active "$u")"; done
+p ntp "$(timedatectl show -p NTPSynchronized --value)"
+# apt touches this stamp only when an upgrade run succeeded.
+p upgraded "$(stat -c %Y /var/lib/apt/periodic/upgrade-stamp 2>/dev/null)"
+p pending "$(/usr/lib/update-notifier/apt-check 2>&1 | grep -E '^[0-9]+;[0-9]+$')"
+[ -e /var/run/reboot-required ] && p reboot "$(stat -c %Y /var/run/reboot-required)"
+# A symlink in a release could make Caddy serve files from outside it. hostctl never uploads one.
+links=$(find /srv/sites/*/releases -type l 2>/dev/null) && found=read || found=
+p links "$found$(printf '%s' "$links" | grep -c .)"
+# current is a symlink deploy may change (Caddy serves it): it must name one of the site's own releases,
+# in a plain site folder. Pointed elsewhere, at /var/lib/caddy say, Caddy would serve its own keys.
+odd=0
+for d in /srv/sites/*; do
+  [ -e "$d" ] || [ -L "$d" ] || continue
+  if [ -L "$d" ] || [ ! -d "$d" ]; then odd=$((odd + 1)); continue; fi
+  [ -e "$d/current" ] || [ -L "$d/current" ] || continue
+  t=$(readlink "$d/current" || true)
+  if [ ! -L "$d/current" ] || ! [[ "$t" =~ ^releases/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$ ]] \
+     || [ -L "$d/$t" ] || [ ! -d "$d/$t" ]; then odd=$((odd + 1)); fi
+done
+p current "read$odd"

@@ -91,7 +91,7 @@ const SECONDS = 1796990000;
 const lines = {
   now: SECONDS, disk: 7, inodes: 3, memory: 87, ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0', current: 'read0',
 };
-const UNITS = ['caddy', 'ssh', 'ufw', 'unattended-upgrades', 'apt-daily-upgrade.timer', 'sitekeeper-docker-metadata'];
+const { UNITS } = h;
 const report = (change = {}, units = {}, failed = []) => [
   ...Object.entries({ ...lines, ...change }).map(([k, v]) => `${k}\t${v}`),
   ...UNITS.map((u) => `unit\t${u} ${units[u] || 'active'}`),
