@@ -365,6 +365,43 @@ EOF
 systemctl daemon-reload
 systemctl enable --now sitekeeper-app-backup.timer >/dev/null
 
+log "Status: the server's state as JSON every minute, at a secret path for a status site (type: status)"
+# sitekeeper-facts is what hostctl health asks over ssh too; sitekeeper-status judges it the same way
+# and writes /srv/status/<token>.json. The token is made once, here, and never leaves the server
+# except through the owner: `sudo sitekeeper-status path`. To change it, delete the token file and
+# run bootstrap again. /srv/status is 711, so the file can be read by name but not found by listing.
+install -m 755 -o root -g root "$HERE/sbin/sitekeeper-facts" /usr/local/sbin/sitekeeper-facts
+install -m 755 -o root -g root "$HERE/sbin/sitekeeper-status" /usr/local/sbin/sitekeeper-status
+if [ ! -s /etc/sitekeeper/status.token ]; then
+  ( umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/sitekeeper/status.token )
+  echo "new status token (sudo sitekeeper-status path shows the address's path)"
+fi
+install -d -m 711 -o root -g root /srv/status
+cat > /etc/systemd/system/sitekeeper-status.service <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+[Unit]
+Description=sitekeeper: write the server's status file
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/local/sbin/sitekeeper-status write
+EOF
+cat > /etc/systemd/system/sitekeeper-status.timer <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+[Unit]
+Description=sitekeeper: the server's status file, every minute
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now sitekeeper-status.timer >/dev/null
+systemctl start sitekeeper-status.service || die "sitekeeper-status write failed (journalctl -u sitekeeper-status)"
+echo "written: $(stat -c %s "/srv/status/$(cat /etc/sitekeeper/status.token).json") bytes"
+
 log "Caddy: one file per site, admin API on a socket only Caddy can use, a tighter service"
 # Larger UDP buffers for HTTP/3, so Caddy doesn't need CAP_NET_ADMIN to raise them itself.
 cat > /etc/sysctl.d/60-sitekeeper-quic.conf <<'EOF'

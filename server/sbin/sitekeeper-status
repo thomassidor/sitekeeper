@@ -1,0 +1,184 @@
+#!/bin/bash
+# sitekeeper-status: the server's own state as one JSON file, for a dashboard to poll. Installed by
+# bootstrap.sh; sitekeeper-status.timer runs `write` every minute, as root.
+#
+#   sitekeeper-status write   gather (sitekeeper-facts, and the apps' containers), judge, and write
+#                             /srv/status/<token>.json
+#   sitekeeper-status json    judge the facts on stdin and print the JSON (needs no root; the tests use it)
+#   sitekeeper-status path    the file's path on a status site, /<token>.json (root only: the token is secret)
+#
+# A site with `type: status` serves /srv/status. The token (/etc/sitekeeper/status.token, root only,
+# made by bootstrap.sh) is the file's name, and /srv/status can't be listed (711), so only someone
+# with the full address can read it: no secret in any Caddy file, and the site logs nothing.
+# A dashboard that gets no answer, or a "time" minutes old, knows the server (or this timer) is down.
+#
+# The judging follows serverInside in lib/health.js (the same limits; test/status.test.js holds them
+# together): level is "ok", "warn" (look at it, or it couldn't be read) or "fail" (broken or about to be).
+set -euo pipefail
+
+DIR=/srv/status
+TOKEN_FILE=/etc/sitekeeper/status.token
+APPS=/etc/sitekeeper/apps
+FACTS=/usr/local/sbin/sitekeeper-facts
+DAY=86400
+
+die() { echo "sitekeeper-status: $*" >&2; exit 1; }
+
+token() {
+  local t
+  t=$(cat "$TOKEN_FILE" 2>/dev/null) || die "no $TOKEN_FILE (bootstrap.sh makes it)"
+  [[ "$t" =~ ^[0-9a-f]{32,128}$ ]] || die "$TOKEN_FILE isn't a hex token"
+  printf '%s' "$t"
+}
+
+# Each app's container: healthy, starting, unhealthy, exited, missing, or not-deployed (no tag yet).
+apps() {
+  local d a id state
+  for d in "$APPS"/*/; do
+    [ -f "$d/compose.yaml" ] || continue
+    a=$(basename "$d")
+    if ! grep -q '^TAG=' "$d/.env" 2>/dev/null; then state=not-deployed
+    else
+      id=$(docker ps -aq --filter "label=com.docker.compose.project=$a" --filter "label=com.docker.compose.service=$a" 2>/dev/null | head -n 1 || true)
+      state=$([ -n "$id" ] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)
+    fi
+    printf 'app\t%s %s\n' "$a" "$state"
+  done
+}
+
+# A JSON string: the facts are plain ASCII, but escape anyway.
+str() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '"%s"' "$(printf '%s' "$s" | LC_ALL=C tr -d '\000-\037\177-\377')"
+}
+isnum() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
+num() { if isnum "${1:-}"; then printf '%s' "$1"; else printf null; fi; }
+dec() { if [[ "${1:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then printf '%s' "$1"; else printf null; fi; }
+
+json() {
+  local -A F=() UNIT=()
+  local -a failed=() appnames=() problems=()
+  local k v level=ok
+  while IFS=$'\t' read -r k v || [ -n "$k" ]; do
+    v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+    [ -n "$v" ] || continue
+    case "$k" in
+      failed) failed+=("$v") ;;
+      unit) [[ "$v" == *' '* ]] && UNIT[${v%% *}]=${v#* } ;;
+      app) appnames+=("${v%% *}"); F[app:${v%% *}]=${v#* } ;;
+      *) F[$k]=$v ;;
+    esac
+  done
+  add() {
+    problems+=("{\"level\":\"$1\",\"text\":$(str "$2")}")
+    if [ "$1" = fail ] || { [ "$1" = warn ] && [ "$level" = ok ]; }; then level=$1; fi
+  }
+  local now=${F[now]:-}
+
+  local key label used
+  for key in disk inodes; do
+    label=disk; [ "$key" = inodes ] && label='number of files on disk'
+    used=${F[$key]:-}
+    if ! isnum "$used"; then add warn "$label: couldn't be checked"
+    elif [ "$used" -ge 90 ]; then add fail "$label: $used% used"
+    elif [ "$used" -ge 80 ]; then add warn "$label: $used% used"; fi
+  done
+  if ! isnum "${F[memory]:-}"; then add warn "memory: couldn't be checked"
+  elif [ "${F[memory]}" -lt 10 ]; then add warn "memory: ${F[memory]}% free"; fi
+
+  local u
+  for u in ${F[expected]:-}; do
+    if [ -z "${UNIT[$u]:-}" ]; then add warn "$u: couldn't be checked"
+    elif [ "${UNIT[$u]}" != active ]; then add fail "$u is ${UNIT[$u]}"; fi
+  done
+  local others=()
+  for u in "${failed[@]}"; do [ -n "${UNIT[${u%.service}]:-}" ] || others+=("$u"); done
+  [ ${#others[@]} -eq 0 ] || add warn "failed on the server: ${others[*]}"
+
+  local old
+  if ! isnum "${F[upgraded]:-}" || ! isnum "$now"; then add warn "automatic updates: couldn't be checked"
+  else
+    old=$((now - F[upgraded]))
+    if [ "$old" -gt $((7 * DAY)) ]; then add fail "automatic updates last succeeded $((old / DAY)) days ago"
+    elif [ "$old" -gt $((3 * DAY)) ]; then add warn "automatic updates last succeeded $((old / DAY)) days ago"; fi
+  fi
+  if isnum "${F[reboot]:-}" && isnum "$now" && [ $((now - F[reboot])) -gt $((2 * DAY)) ]; then
+    add warn "a reboot has been pending for $(((now - F[reboot]) / DAY)) days"
+  fi
+  case "${F[ntp]:-}" in
+    yes) ;;
+    no) add warn "the clock is not synchronized" ;;
+    *) add warn "clock: couldn't be checked" ;;
+  esac
+  local n
+  if [[ "${F[links]:-}" =~ ^read([0-9]+)$ ]]; then
+    n=${BASH_REMATCH[1]}; [ "$n" -eq 0 ] || add fail "$n symlink(s) in the sites' files"
+  else add warn "symlinks in the sites' files: couldn't be checked"; fi
+  if [[ "${F[current]:-}" =~ ^read([0-9]+)$ ]]; then
+    n=${BASH_REMATCH[1]}; [ "$n" -eq 0 ] || add fail "$n site(s) with a current that isn't one of its own releases"
+  else add warn "where the sites' current releases point: couldn't be checked"; fi
+  local a s
+  for a in "${appnames[@]}"; do
+    s=${F[app:$a]}
+    case "$s" in
+      healthy|running) ;;
+      not-deployed|starting) add warn "app $a is $s" ;;
+      *) add fail "app $a is $s" ;;
+    esac
+  done
+
+  # The JSON. Numbers the server couldn't read are null.
+  local pending_all='' pending_sec='' load1='' load5='' load15=''
+  [[ "${F[pending]:-}" =~ ^([0-9]+)\;([0-9]+)$ ]] && pending_all=${BASH_REMATCH[1]} pending_sec=${BASH_REMATCH[2]}
+  read -r load1 load5 load15 <<< "${F[load]:-}" || true
+  local clock=null
+  case "${F[ntp]:-}" in yes) clock=true ;; no) clock=false ;; esac
+  local time=null
+  isnum "$now" && time=$(str "$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)")
+  local sep i
+  printf '{\n'
+  printf '  "server": %s,\n' "$(str "${F[name]:-}")"
+  printf '  "time": %s,\n' "$time"
+  printf '  "unix": %s,\n' "$(num "$now")"
+  printf '  "level": "%s",\n' "$level"
+  printf '  "problems": ['; sep=''
+  for i in "${problems[@]}"; do printf '%s%s' "$sep" "$i"; sep=', '; done; printf '],\n'
+  printf '  "uptime": %s,\n' "$(num "${F[up]:-}")"
+  printf '  "load": [%s, %s, %s],\n' "$(dec "$load1")" "$(dec "$load5")" "$(dec "$load15")"
+  printf '  "cpus": %s,\n' "$(num "${F[cpus]:-}")"
+  printf '  "memory": {"total_mb": %s, "free_percent": %s},\n' "$(num "${F[memsize]:-}")" "$(num "${F[memory]:-}")"
+  printf '  "disk": {"total_gb": %s, "used_percent": %s, "inodes_used_percent": %s},\n' "$(num "${F[disksize]:-}")" "$(num "${F[disk]:-}")" "$(num "${F[inodes]:-}")"
+  printf '  "updates": {"waiting": %s, "security": %s, "last_success": %s},\n' "$(num "$pending_all")" "$(num "$pending_sec")" "$(num "${F[upgraded]:-}")"
+  printf '  "reboot_pending_since": %s,\n' "$(num "${F[reboot]:-}")"
+  printf '  "clock_synced": %s,\n' "$clock"
+  printf '  "services": {'; sep=''
+  for u in ${F[expected]:-}; do printf '%s%s: %s' "$sep" "$(str "$u")" "$(str "${UNIT[$u]:-unknown}")"; sep=', '; done; printf '},\n'
+  printf '  "failed_units": ['; sep=''
+  for u in "${failed[@]}"; do printf '%s%s' "$sep" "$(str "$u")"; sep=', '; done; printf '],\n'
+  printf '  "apps": {'; sep=''
+  for a in "${appnames[@]}"; do printf '%s%s: %s' "$sep" "$(str "$a")" "$(str "${F[app:$a]}")"; sep=', '; done; printf '}\n'
+  printf '}\n'
+}
+
+case "${1:-}" in
+  json)
+    [ $# -eq 1 ] || die "usage: sitekeeper-status json < facts"
+    json ;;
+  path)
+    [ "$(id -u)" = 0 ] || die "path is for root: the token is secret"
+    printf '/%s.json\n' "$(token)" ;;
+  write)
+    [ "$(id -u)" = 0 ] || die "write runs as root (sitekeeper-status.timer)"
+    t=$(token)
+    [ -d "$DIR" ] || die "no $DIR (bootstrap.sh makes it)"
+    tmp=$(mktemp "$DIR/.status.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    { printf 'name\t%s\n' "$(hostname)"; "$FACTS"; apps; } | json > "$tmp"
+    chmod 644 "$tmp"
+    mv "$tmp" "$DIR/$t.json"
+    trap - EXIT
+    # Only the current token's file: an old one stops working when the token changes.
+    find "$DIR" -maxdepth 1 -type f -name '*.json' ! -name "$t.json" -delete ;;
+  *) die "usage: sitekeeper-status write | json < facts | path" ;;
+esac

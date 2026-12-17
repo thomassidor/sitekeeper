@@ -89,7 +89,7 @@ One container per app: an image you publish, a port on 127.0.0.1, its own data f
 
 ### One health check
 
-`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services and backups, and a Synology NAS if you have one. Exit code 1 if anything is off.
+`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services and backups, and a Synology NAS if you have one. Exit code 1 if anything is off. Between runs, the server writes its own state (disk, memory, load, services, updates, apps) as JSON every minute, for a dashboard to poll from a site with `type: status`.
 
 </td>
 <td valign="top">
@@ -193,7 +193,7 @@ bin/hostctl site install <domain>
 bin/hostctl deploy <domain> --dir dist   # then set live: true and site install again
 ```
 
-Run `bin/hostctl check` after any change. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
+Run `bin/hostctl check` after any change. For the server's status as JSON, copy `examples/sites/status.example.com`: it's served only at `https://<domain>/<token>.json`, and `sudo sitekeeper-status path` on the server shows the path. For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
 
 ### 5. Optional: your configuration in a repo of its own
 
