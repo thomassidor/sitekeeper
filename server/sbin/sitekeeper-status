@@ -20,6 +20,8 @@ DIR=/srv/status
 TOKEN_FILE=/etc/sitekeeper/status.token
 APPS=/etc/sitekeeper/apps
 FACTS=/usr/local/sbin/sitekeeper-facts
+# The last run's counters (CPU, network, disk), for rates over the minute between runs.
+PREV=/run/sitekeeper-status.prev
 DAY=86400
 
 die() { echo "sitekeeper-status: $*" >&2; exit 1; }
@@ -41,6 +43,8 @@ apps() {
     else
       id=$(docker ps -aq --filter "label=com.docker.compose.project=$a" --filter "label=com.docker.compose.service=$a" 2>/dev/null | head -n 1 || true)
       state=$([ -n "$id" ] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)
+      # CPU % and memory in use, e.g. "0.52% 41.3MiB / 512MiB" -> "0.52 41.3MiB".
+      [ -n "$id" ] && printf 'appuse\t%s %s\n' "$a" "$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "$id" 2>/dev/null | awk '{sub("%", "", $1); print $1, $2}')"
     fi
     printf 'app\t%s %s\n' "$a" "$state"
   done
@@ -55,6 +59,12 @@ str() {
 isnum() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
 num() { if isnum "${1:-}"; then printf '%s' "$1"; else printf null; fi; }
 dec() { if [[ "${1:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then printf '%s' "$1"; else printf null; fi; }
+# Memory as Docker writes it (41.3MiB, 1.2GiB, 900kB) in MB, one decimal.
+mb() { awk -v v="${1:-}" 'BEGIN { if (match(v, /^[0-9.]+/)) { n = substr(v, 1, RLENGTH); u = substr(v, RLENGTH + 1)
+  f = (u ~ /^G/) ? 1024 : (u ~ /^M/) ? 1 : (u ~ /^[kK]/) ? 1 / 1024 : (u == "B") ? 1 / 1048576 : -1
+  if (f > 0) printf "%.1f", n * f } }'; }
+# Per second between two counter readings: rate <now> <before> <seconds>, one decimal; empty if unknown.
+rate() { isnum "${1:-}" && isnum "${2:-}" && isnum "${3:-}" && [ "$3" -gt 0 ] && [ "$1" -ge "$2" ] && awk -v a="$1" -v b="$2" -v s="$3" 'BEGIN {printf "%.1f", (a - b) / s}' || true; }
 
 json() {
   local -A F=() UNIT=()
@@ -67,6 +77,7 @@ json() {
       failed) failed+=("$v") ;;
       unit) [[ "$v" == *' '* ]] && UNIT[${v%% *}]=${v#* } ;;
       app) appnames+=("${v%% *}"); F[app:${v%% *}]=${v#* } ;;
+      appuse) F[use:${v%% *}]=${v#* } ;;
       *) F[$k]=$v ;;
     esac
   done
@@ -136,6 +147,27 @@ json() {
   case "${F[ntp]:-}" in yes) clock=true ;; no) clock=false ;; esac
   local time=null
   isnum "$now" && time=$(str "$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)")
+  # Rates since the last run (prev_* facts): CPU from /proc/stat's counters, network and disk bytes.
+  local secs='' cpu_use='' cpu_wait='' cpu_steal=''
+  isnum "$now" && isnum "${F[prev_now]:-}" && secs=$((now - F[prev_now]))
+  if [ -n "${F[prev_cpustat]:-}" ] && [ -n "${F[cpustat]:-}" ]; then
+    read -r cpu_use cpu_wait cpu_steal < <(awk -v a="${F[cpustat]}" -v b="${F[prev_cpustat]}" 'BEGIN {
+      n = split(a, x, " "); split(b, y, " "); if (n < 8) exit
+      for (i = 1; i <= 8; i++) { d[i] = x[i] - y[i]; t += d[i] }
+      if (t <= 0) exit
+      printf "%.1f %.1f %.1f\n", 100 * (t - d[4] - d[5]) / t, 100 * d[5] / t, 100 * d[8] / t }') || true
+  fi
+  local nic='' rx='' tx='' prx='' ptx='' rd='' wr='' prd='' pwr=''
+  read -r nic rx tx <<< "${F[net]:-}" || true
+  read -r _ prx ptx <<< "${F[prev_net]:-}" || true
+  read -r rd wr <<< "${F[diskio]:-}" || true
+  read -r prd pwr <<< "${F[prev_diskio]:-}" || true
+  local swap_total='' swap_used=''
+  read -r swap_total swap_used <<< "${F[swap]:-}" || true
+  local mem_used=''
+  isnum "${F[memsize]:-}" && isnum "${F[memory]:-}" && mem_used=$((F[memsize] * (100 - F[memory]) / 100))
+  local booted=''
+  isnum "$now" && isnum "${F[up]:-}" && booted=$((now - F[up]))
   local sep i
   printf '{\n'
   printf '  "server": %s,\n' "$(str "${F[name]:-}")"
@@ -147,8 +179,16 @@ json() {
   printf '  "uptime": %s,\n' "$(num "${F[up]:-}")"
   printf '  "load": [%s, %s, %s],\n' "$(dec "$load1")" "$(dec "$load5")" "$(dec "$load15")"
   printf '  "cpus": %s,\n' "$(num "${F[cpus]:-}")"
-  printf '  "memory": {"total_mb": %s, "free_percent": %s},\n' "$(num "${F[memsize]:-}")" "$(num "${F[memory]:-}")"
+  printf '  "cpu": {"usage_percent": %s, "iowait_percent": %s, "steal_percent": %s},\n' "$(dec "$cpu_use")" "$(dec "$cpu_wait")" "$(dec "$cpu_steal")"
+  printf '  "memory": {"total_mb": %s, "used_mb": %s, "free_percent": %s, "swap_total_mb": %s, "swap_used_mb": %s},\n' \
+    "$(num "${F[memsize]:-}")" "$(num "$mem_used")" "$(num "${F[memory]:-}")" "$(num "$swap_total")" "$(num "$swap_used")"
   printf '  "disk": {"total_gb": %s, "used_percent": %s, "inodes_used_percent": %s},\n' "$(num "${F[disksize]:-}")" "$(num "${F[disk]:-}")" "$(num "${F[inodes]:-}")"
+  printf '  "disk_io": {"read_bytes_per_s": %s, "write_bytes_per_s": %s},\n' "$(dec "$(rate "$rd" "$prd" "$secs")")" "$(dec "$(rate "$wr" "$pwr" "$secs")")"
+  printf '  "network": {"interface": %s, "rx_bytes_per_s": %s, "tx_bytes_per_s": %s, "rx_total_bytes": %s, "tx_total_bytes": %s},\n' \
+    "$( [ -n "$nic" ] && str "$nic" || printf null)" "$(dec "$(rate "$rx" "$prx" "$secs")")" "$(dec "$(rate "$tx" "$ptx" "$secs")")" "$(num "$rx")" "$(num "$tx")"
+  printf '  "processes": %s,\n' "$(num "${F[procs]:-}")"
+  printf '  "tcp_connections": %s,\n' "$(num "${F[conns]:-}")"
+  printf '  "system": {"os": %s, "kernel": %s, "booted": %s},\n' "$(str "${F[os]:-}")" "$(str "${F[kernel]:-}")" "$(num "$booted")"
   printf '  "updates": {"waiting": %s, "security": %s, "last_success": %s},\n' "$(num "$pending_all")" "$(num "$pending_sec")" "$(num "${F[upgraded]:-}")"
   printf '  "reboot_pending_since": %s,\n' "$(num "${F[reboot]:-}")"
   printf '  "clock_synced": %s,\n' "$clock"
@@ -157,7 +197,11 @@ json() {
   printf '  "failed_units": ['; sep=''
   for u in "${failed[@]}"; do printf '%s%s' "$sep" "$(str "$u")"; sep=', '; done; printf '],\n'
   printf '  "apps": {'; sep=''
-  for a in "${appnames[@]}"; do printf '%s%s: %s' "$sep" "$(str "$a")" "$(str "${F[app:$a]}")"; sep=', '; done; printf '}\n'
+  local acpu amem
+  for a in "${appnames[@]}"; do
+    acpu='' amem=''; read -r acpu amem <<< "${F[use:$a]:-}" || true
+    printf '%s%s: {"state": %s, "cpu_percent": %s, "memory_mb": %s}' "$sep" "$(str "$a")" "$(str "${F[app:$a]}")" "$(dec "$acpu")" "$(dec "$(mb "$amem")")"; sep=', '
+  done; printf '}\n'
   printf '}\n'
 }
 
@@ -174,7 +218,9 @@ case "${1:-}" in
     [ -d "$DIR" ] || die "no $DIR (bootstrap.sh makes it)"
     tmp=$(mktemp "$DIR/.status.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
-    { printf 'name\t%s\n' "$(hostname)"; "$FACTS"; apps; } | json > "$tmp"
+    facts=$(printf 'name\t%s\n' "$(hostname)"; "$FACTS"; apps)
+    { printf '%s\n' "$facts"; cat "$PREV" 2>/dev/null || true; } | json > "$tmp"
+    printf '%s\n' "$facts" | awk -F '\t' '$1 ~ /^(now|cpustat|net|diskio)$/ {print "prev_" $0}' > "$PREV.new" && mv "$PREV.new" "$PREV"
     chmod 644 "$tmp"
     mv "$tmp" "$DIR/$t.json"
     trap - EXIT
