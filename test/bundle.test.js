@@ -46,7 +46,7 @@ test('the bundle unpacks to the same bytes and modes', { skip: !hasTar && 'no ta
   const r = spawnSync('tar', ['-xzf', 'b.tgz', '-C', 'x'], { cwd: out, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stderr);
   for (const f of files) {
-    assert.ok(fs.readFileSync(path.join(dest, f.name)).equals(fs.readFileSync(path.join(SERVER, f.name))), f.name);
+    assert.ok(fs.readFileSync(path.join(dest, f.name)).equals(bundle.forTransport(f.name, fs.readFileSync(path.join(SERVER, f.name)))), f.name);
     if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(dest, f.name)).mode & 0o777, f.mode, f.name);
   }
 });
@@ -83,4 +83,25 @@ test('a configuration repo: bootstrap.sh and sbin/ from the code, the rest from 
   assert.match(text, /echo code/);
   assert.match(text, /name: mine/);
   assert.doesNotMatch(text, /template|not this one/);
+});
+
+// bash --pretty-print (bash 5.1+) prints the program bash parsed, without comments.
+const parsed = (text) => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, 's'), text);
+  const r = spawnSync('bash', ['--pretty-print', path.join(d, 's')], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.split('\n').filter((l) => l.trim()).join('\n') : null;
+};
+const canParse = hasBash && parsed('x=1\n') !== null;
+
+test('the helpers travel without comments, and bash reads the same program', { skip: !canParse && 'needs bash 5.1+' }, () => {
+  const sbin = path.join(SERVER, 'sbin');
+  for (const n of fs.readdirSync(sbin)) {
+    const original = fs.readFileSync(path.join(sbin, n));
+    const sent = bundle.forTransport(`sbin/${n}`, original);
+    assert.ok(sent.length < original.length, n);
+    assert.ok(sent.toString().startsWith('#!/bin/bash\n'), n);
+    assert.strictEqual(parsed(sent), parsed(original), n);
+  }
+  assert.ok(bundle.forTransport('bootstrap.sh', Buffer.from('# kept\n')).equals(Buffer.from('# kept\n')));
 });
