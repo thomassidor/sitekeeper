@@ -91,6 +91,7 @@ bin/hostctl app check                      every server/apps/<app>/compose.yaml 
 bin/hostctl app deploy <app> --tag <tag>   pull, start, wait for healthy; back to the old tag if not
 bin/hostctl app rollback|status|logs|backup <app>
 bin/hostctl app secret <app> <KEY>         value on stdin; set on the server only, never printed
+bin/hostctl app login <user>               log the server's Docker in to app_registry (private images); token on stdin, the owner's to make
 bin/hostctl status                         same as server status
 ```
 
