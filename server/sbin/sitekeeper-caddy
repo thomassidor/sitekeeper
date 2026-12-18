@@ -10,7 +10,8 @@
 # file_server, encode, headers with plain values, cache matchers, redirects (every path, or matched
 # paths to https://<domain>{uri}), the error handler, an access log to
 # /var/log/caddy/<domain>.access.log, and a proxy to an app on 127.0.0.1:4300-4399 (the whole site,
-# or /_tk/* without logging, for tallykeeper). No import, no other root, no other proxy, no
+# or /_tk/* without logging, for tallykeeper), or the root /srv/status (a status site, sitekeeper-status's
+# file). No import, no other root, no other proxy, no
 # placeholders but {uri}, {path} and {err.status_code}, no backslash or backtick: this helper can't
 # be used to read Caddy's private keys or reach its admin API. (deploy owns the
 # release folders, so a symlink there still could: `hostctl health` looks for symlinks.)
@@ -71,7 +72,7 @@ check() {
       site)
         if [[ "$line" == "bind 127.0.0.1" || "$line" == "encode zstd gzip" || "$line" == "file_server" \
            || "$line" == "try_files {path} /index.html" || "$line" == "header -Server" ]]; then :
-        elif [[ "$line" =~ ^${root_line}$ ]]; then :
+        elif [[ "$line" =~ ^${root_line}$ || "$line" == "root * /srv/status" ]]; then :
         elif [[ "$line" =~ ^redir\ https?://${DOMAIN_RE}(:8080)?\{uri\}\ permanent$ ]]; then :
         elif [[ "$line" =~ ^redir\ @[a-z0-9]+\ https://${DOMAIN_RE}\{uri\}\ permanent$ ]]; then :
         elif [[ "$line" =~ ^header\ (@[a-z0-9]+\ )?${hname}\ ${hval}$ ]]; then :
