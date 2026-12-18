@@ -217,7 +217,7 @@ bin/hostctl site install <domain>
 bin/hostctl deploy <domain> --dir dist   # then set live: true and site install again
 ```
 
-Run `bin/hostctl check` after any change. For the server's status as JSON, copy `examples/sites/status.example.com` (see [The server's status as JSON](#the-servers-status-as-json)). For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`.
+Run `bin/hostctl check` after any change. For the server's status as JSON, copy `examples/sites/status.example.com` (see [The server's status as JSON](#the-servers-status-as-json)). For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`. The server pulls images without a login. For a private image, make a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`) and give it to the server once: `hostctl app login <user>`, with the token on stdin. It's kept in root's Docker config there (mode 600) and only pulls use it.
 
 ### 5. Optional: your configuration in a repo of its own
 

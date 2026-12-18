@@ -8,6 +8,8 @@
 #   sitekeeper-app status <app>             tag, container state and health
 #   sitekeeper-app logs <app>               the last 200 log lines
 #   sitekeeper-app backup <app>|--all       sqlite3 .backup of the app's database (nightly by timer)
+#   sitekeeper-app login <registry> <user>  log Docker in to a registry, for private images (token on
+#                                           stdin, one line; kept in root's Docker config, mode 600)
 #
 # The compose files are root's, in /etc/sitekeeper/apps/<app>/, put there by bootstrap.sh from
 # server/apps/ (lib/apps.js checks their shape). deploy can choose a tag and a secret's value but
@@ -22,9 +24,29 @@ HEALTH_WAIT=120
 
 die() { echo "sitekeeper-app: $*" >&2; exit 1; }
 
+# Always root's own Docker config, whatever HOME sudo leaves: where login keeps a registry's token
+# and pull finds it.
+export DOCKER_CONFIG=/root/.docker
+
 cmd=${1:-}
 app=${2:-}
 [ $# -le 3 ] || die "too many arguments"
+# A registry login, so images there can be private. Only a pull ever uses it: which images run is
+# still the compose files' say. The token should be able to read packages and nothing else.
+if [ "$cmd" = login ]; then
+  host=$app; user=${3:-}
+  [[ "$host" =~ ^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$ && "$host" == *.* ]] || die "not a registry host: '$host'"
+  [[ "$user" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$ ]] || die "not a user name: '$user'"
+  token=$(head -c 4096 | head -n 1 | tr -d '\r\n')
+  [ -n "$token" ] || die "no token on stdin"
+  printable='^[!-~]+$'
+  LC_ALL=C; [[ "$token" =~ $printable ]] || die "the token must be printable ASCII without spaces"
+  printf '%s' "$token" | docker login "$host" --username "$user" --password-stdin > /dev/null 2>&1 \
+    || die "$host did not accept the token for $user"
+  if [ -f "$DOCKER_CONFIG/config.json" ]; then chmod 600 "$DOCKER_CONFIG/config.json"; fi
+  echo "sitekeeper-app: logged in to $host as $user (used at the next deploy's pull)"
+  exit 0
+fi
 if [ "$cmd" = backup ] && [ "$app" = --all ]; then :
 else
   [[ "$app" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "not an app name: '$app'"
@@ -94,7 +116,7 @@ case "$cmd" in
     old=$(tag_now)
     printf 'TAG=%s\n' "$tag" > "$dir/.env.try"
     compose --env-file "$dir/.env.try" pull -q \
-      || { rm -f "$dir/.env.try"; die "could not pull $app:$tag (is the GHCR package public, and the tag pushed?)"; }
+      || { rm -f "$dir/.env.try"; die "could not pull $app:$tag (is the tag pushed? a private image needs hostctl app login first)"; }
     rm -f "$dir/.env.try"
     if start "$tag"; then
       [ -n "$old" ] && [ "$old" != "$tag" ] && printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
@@ -141,5 +163,5 @@ case "$cmd" in
     if [ "$app" = --all ]; then
       for f in "$APPS"/*/compose.yaml; do [ -e "$f" ] && backup "$(basename "$(dirname "$f")")"; done
     else backup "$app"; fi ;;
-  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all" ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | login <registry> <user>" ;;
 esac

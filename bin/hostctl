@@ -84,6 +84,7 @@ const HELP = `hostctl <command>
   app rollback <app>        back to the tag before
   app status | logs | backup <app>
   app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed)
+  app login <user>          log the server's Docker in to app_registry, for private images (token on stdin)
 `;
 
 (async () => {
