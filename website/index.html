@@ -130,7 +130,7 @@ example.com: 1 change(s)
     <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
     <dd>Switch back to the release before.</dd>
     <dt><code>hostctl app deploy|rollback|status|logs|backup &lt;app&gt;</code></dt>
-    <dd>Start an app's image at a tag and wait until it's healthy, or go back to the tag before.</dd>
+    <dd>Start an app's image at a tag and wait until it's healthy, or go back to the tag before. <code>app restore</code> puts a SQLite database you have in place of the app's, keeping the old one.</dd>
     <dt><code>hostctl check</code></dt>
     <dd>Check the whole configuration locally: server, zones, sites and apps.</dd>
     <dt><code>hostctl health [--quiet]</code></dt>
