@@ -140,3 +140,28 @@ test('deploy needs secrets only when compose.yaml reads secrets.env', { skip: wh
     assert.match(String(r.stdout), /running 1\.0\.1/);
   } finally { withSecrets.done(); without.done(); }
 });
+
+test('restore from one of the app\'s own backups: the backup stays, the current database goes aside', { skip: why }, () => {
+  const s = setup({ running: true });
+  try {
+    fs.writeFileSync(path.join(s.data, 'data', 'demo.db'), makeDb(s.root, 'migrated'));
+    fs.mkdirSync(path.join(s.data, 'backups'), { mode: 0o700 });
+    const name = 'demo-20261221T084221Z.db';
+    fs.writeFileSync(path.join(s.data, 'backups', name), makeDb(s.root, 'before'));
+    const st = s.run(['status', 'demo']);
+    assert.match(String(st.stdout), /1 kept, newest first:\n +demo-20261221T084221Z\.db/);
+    const r = s.run(['restore', 'demo', name], '');
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    assert.strictEqual(valueIn(path.join(s.data, 'data', 'demo.db')), 'before');
+    assert.strictEqual(valueIn(path.join(s.data, 'backups', name)), 'before');
+    const aside = fs.readdirSync(path.join(s.data, 'backups')).find((n) => n.startsWith('before-restore-'));
+    assert.strictEqual(valueIn(path.join(s.data, 'backups', aside, 'demo.db')), 'migrated');
+    assert.match(s.log(), / up -d/);
+    for (const bad of ['../data/demo.db', 'demo.db', 'demo-20990101T000000Z.db']) {
+      const b = s.run(['restore', 'demo', bad], '');
+      assert.notStrictEqual(b.status, 0, bad);
+      assert.match(String(b.stderr), /backup/);
+    }
+    assert.strictEqual(valueIn(path.join(s.data, 'data', 'demo.db')), 'before');
+  } finally { s.done(); }
+});

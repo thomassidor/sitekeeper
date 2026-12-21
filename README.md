@@ -176,7 +176,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
 | `hostctl deploy <domain> --dir <build>` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
-| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. `app secret` sets a secret on the server only. `app restore` puts a SQLite database you have in place of the app's. |
+| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. `app secret` sets a secret on the server only. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. |
 | `hostctl check` | Check the whole configuration locally: server, zones, sites and apps. |
 | `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
 

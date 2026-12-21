@@ -22,7 +22,7 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) { args.push(a); continue; }
     const [k, v] = a.slice(2).split('=');
     if (v !== undefined) opts[k] = v;
-    else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare', 'tag', 'pack', 'file'].includes(k)) opts[k] = argv[++i];
+    else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare', 'tag', 'pack', 'file', 'backup'].includes(k)) opts[k] = argv[++i];
     else opts[k] = true;
   }
   return { args, opts };
@@ -85,6 +85,7 @@ const HELP = `hostctl <command>
   app status | logs | backup <app>
   app restore <app> --file <db>   replace the app's SQLite database with a local file (the app is
                             stopped meanwhile; the old database is kept in its backups folder)
+  app restore <app> --backup <name>   the same from one of the app's backups on the server (app status lists them)
   app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed)
   app login <user>          log the server's Docker in to app_registry, for private images (token on stdin)
 `;
