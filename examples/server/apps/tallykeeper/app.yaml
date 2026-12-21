@@ -8,3 +8,4 @@ uid: 10380          # the container runs as this uid (compose user:), owns /srv/
                     # Not the image's 1000: on the server, 1000 is deploy.
 health: /healthz     # what hostctl health asks over https (expects 200 with a body)
 sqlite: tallykeeper.db   # in the data folder; backed up nightly with sqlite3 .backup
+keep_backups: 14     # nightly copies kept in /srv/apps/<name>/backups (1-99; 14 if not set)

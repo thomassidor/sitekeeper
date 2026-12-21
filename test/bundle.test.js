@@ -105,3 +105,13 @@ test('the helpers travel without comments, and bash reads the same program', { s
   }
   assert.ok(bundle.forTransport('bootstrap.sh', Buffer.from('# kept\n')).equals(Buffer.from('# kept\n')));
 });
+
+test('YAML files travel without comment lines, but only when they still mean the same', () => {
+  const plain = '# a comment\nname: demo   # stays\n  # indented comment\nport: 4360\n';
+  assert.strictEqual(bundle.forTransport('apps/demo/app.yaml', Buffer.from(plain)).toString(), 'name: demo   # stays\nport: 4360\n');
+  // In a block scalar a # line is text: dropping it would change the value, so the file goes as it is.
+  const block = 'script: |\n  echo a\n  # kept, it is text\n  echo b\n';
+  assert.strictEqual(bundle.forTransport('apps/demo/compose.yaml', Buffer.from(block)).toString(), block);
+  // Other files are untouched.
+  assert.strictEqual(bundle.forTransport('authorized_keys', Buffer.from('# key\nssh-ed25519 A\n')).toString(), '# key\nssh-ed25519 A\n');
+});
