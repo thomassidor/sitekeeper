@@ -67,6 +67,25 @@ fi
 [ "$(hostnamectl --static)" = "$NAME" ] || hostnamectl set-hostname "$NAME"
 hostnamectl --static
 
+log "cloud-init's network hotplug skips Docker's devices"
+# Hetzner's image has cloud-init install a udev rule, once per server, that hands every new network device
+# whose address starts with 86: (how Hetzner's private-network interfaces look) to cloud-init. Docker's veth
+# and bridge devices get random addresses, so now and then one starts with 86: too; cloud-init can't set it
+# up from Hetzner's metadata and cloud-init-hotplugd.service fails. The rule is made to skip Docker's
+# devices first; a private network attached later is still set up.
+hotplug_skip_docker() {
+  [ -f "$1" ] || return 0
+  grep -q '^# sitekeeper:' "$1" && return 0
+  if ! grep -q '^ACTION!="add", GOTO="cloudinit_end"$' "$1"; then echo "  $1 is not the rule bootstrap.sh knows: left as it is" >&2; return 0; fi
+  sed -i '/^ACTION!="add", GOTO="cloudinit_end"$/a # sitekeeper: Docker devices (veth, bridges) are not Hetzner networks; skip them\nSUBSYSTEM=="net", KERNEL=="veth*|br-*|docker*", GOTO="cloudinit_end"' "$1"
+}
+hotplug_skip_docker /etc/udev/rules.d/90-cloud-init-hook-hotplug.rules
+udevadm control --reload-rules
+if systemctl is-failed --quiet cloud-init-hotplugd.service; then
+  echo "  cloud-init-hotplugd.service had failed (journalctl -u cloud-init-hotplugd); its failure is cleared"
+  systemctl reset-failed cloud-init-hotplugd.service
+fi
+
 log "Time zone (server.yaml's timezone, UTC if none; automatic reboots happen at 04:30 in it)"
 TZ_NAME="$(sed -n 's/^timezone: *\([A-Za-z0-9_+/-]*\).*/\1/p' "$HERE/server.yaml")"
 TZ_NAME="${TZ_NAME:-UTC}"
