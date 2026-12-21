@@ -9,9 +9,10 @@
 #   sitekeeper-app logs <app>               the last 200 log lines
 #   sitekeeper-app backup <app>|--all       sqlite3 .backup of the app's database (nightly by timer;
 #                                           keep_backups: in app.yaml copies kept, 14 if not set)
-#   sitekeeper-app restore <app>            put a SQLite database (on stdin) in place of the app's own:
-#                                           stops the app, checks the file, moves the old database aside
-#                                           into backups/, and starts the app again if it was running
+#   sitekeeper-app restore <app> [backup]   put a SQLite database (on stdin, or one of the app's own
+#                                           backups by its file name) in place of the app's own: stops
+#                                           the app, checks the file, moves the old database aside into
+#                                           backups/, and starts the app again if it was running
 #   sitekeeper-app login <registry> <user>  log Docker in to a registry, for private images (token on
 #                                           stdin, one line; kept in root's Docker config, mode 600)
 #
@@ -124,15 +125,24 @@ backup() {
 # -wal and -shm, is moved into the root-only backups folder, never deleted; only the newest such copy
 # is kept there.
 restore() {
-  local db uid size id was=no aside
+  local db uid size id was=no aside from
   db=$(app_db "$app")
   uid=$(app_uid "$app")
   [ -n "$db" ] || die "$app has no sqlite: database in app.yaml"
   [[ "$uid" =~ ^[1-9][0-9]*$ ]] || die "$app: no uid in app.yaml"
   [ -d "$DATA/$app/data" ] || die "$app has no data folder yet (bootstrap makes it)"
+  from=${1:-}
+  if [ -n "$from" ]; then
+    [[ "$from" =~ ^[A-Za-z0-9_.-]+-[0-9]{8}T[0-9]{6}Z\.db$ ]] || die "not a backup name: '$from' (hostctl app status lists them)"
+    [ -f "$DATA/$app/backups/$from" ] || die "$app has no backup $from (hostctl app status lists them)"
+  fi
   stage=$(mktemp -d "$DATA/$app/.restore-XXXXXX")
   trap 'rm -rf "$stage"' EXIT   # stage is global: the trap runs after restore has returned
-  head -c $((RESTORE_MAX + 1)) > "$stage/$db"
+  if [ -n "$from" ]; then
+    cp "$DATA/$app/backups/$from" "$stage/$db"
+  else
+    head -c $((RESTORE_MAX + 1)) > "$stage/$db"
+  fi
   size=$(stat -c %s "$stage/$db")
   [ "$size" -gt 0 ] || die "no database on stdin"
   [ "$size" -le "$RESTORE_MAX" ] || die "the database is over $((RESTORE_MAX >> 30)) GiB"
@@ -215,7 +225,8 @@ case "$cmd" in
       docker inspect -f 'state:    {{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}, started {{.State.StartedAt}}' "$id"
     else echo "state:    not running"; fi
     echo "secrets:  $(sed -n 's/=.*//p' "$dir/secrets.env" 2>/dev/null | tr '\n' ' ')"
-    echo "backups:  $(ls -1t "$DATA/$app/backups/" 2>/dev/null | head -n 1) ($(ls -1 "$DATA/$app/backups/" 2>/dev/null | wc -l) kept)" ;;
+    echo "backups:  $(ls -1 "$DATA/$app/backups/" 2>/dev/null | grep -c '\.db$' || true) kept, newest first:"
+    ls -1t "$DATA/$app/backups/" 2>/dev/null | grep '\.db$' | sed 's/^/          /' || true ;;
   logs)
     compose logs --no-color --tail 200 ;;
   backup)
@@ -223,7 +234,6 @@ case "$cmd" in
       for f in "$APPS"/*/compose.yaml; do [ -e "$f" ] && backup "$(basename "$(dirname "$f")")"; done
     else backup "$app"; fi ;;
   restore)
-    [ $# -eq 2 ] || die "usage: sitekeeper-app restore <app> (the database on stdin)"
-    restore ;;
-  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | restore <app> | login <registry> <user>" ;;
+    restore "${3:-}" ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | restore <app> [backup] | login <registry> <user>" ;;
 esac
