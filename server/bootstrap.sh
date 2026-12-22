@@ -192,12 +192,30 @@ if ! passwd -S "$ADMIN" | awk '{exit !($2 == "P")}'; then
   passwd "$ADMIN"
 fi
 
-log "sudo: deploy may only reload Caddy, change it through sitekeeper-caddy and run apps through sitekeeper-app"
+log "Sites: /srv/sites/<domain>/{releases,current}, root's; deploy uploads to /srv/uploads"
+# own_folders <folder>: it and every folder in it become root's, writable by no one else, so deploy can't
+# put a symlink where Caddy would follow it (sitekeeper-site). Until 2026-12 they were deploy's. One folder
+# at a time, from the top (find looks into a folder only after its -exec): once a folder is root's, deploy
+# can't swap what is in it for a link that chown or chmod would follow. The files stay deploy's: new
+# releases hardlink them.
+own_folders() {
+  find "$1" -type d \( ! -user root -o -perm /022 \) -exec chown -h root:root {} \; -exec chmod go-w {} \;
+  [ -z "$(find "$1" -type d \( ! -user root -o -perm /022 \) -print -quit)" ] || die "$1 still has folders that aren't root's alone"
+}
+install -d -m 755 /srv/sites
+own_folders /srv/sites
+install -d -m 700 -o deploy -g deploy /srv/uploads
+links=$(find /srv/sites -type l ! -regex '/srv/sites/[^/]*/current' -printf '  %p -> %l\n')
+[ -z "$links" ] || printf 'WARNING: symlinks in the sites'"'"' files, which hostctl never puts there (Caddy may be serving what they point to):\n%s\n' "$links"
+install -m 755 -o root -g root "$HERE/sbin/sitekeeper-site" /usr/local/sbin/sitekeeper-site
+install -d -m 755 -o root -g root /etc/caddy/sites
+
+log "sudo: deploy may only reload Caddy, and use the helpers for its config, the sites' files and the apps"
 install -m 755 -o root -g root "$HERE/sbin/sitekeeper-caddy" /usr/local/sbin/sitekeeper-caddy
 install -m 755 -o root -g root "$HERE/sbin/sitekeeper-app" /usr/local/sbin/sitekeeper-app
 cat > /etc/sudoers.d/deploy.new <<'EOF'
 # Written by sitekeeper's bootstrap.sh; edit it there.
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy, /usr/local/sbin/sitekeeper-caddy, /usr/local/sbin/sitekeeper-app
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy, /usr/local/sbin/sitekeeper-caddy, /usr/local/sbin/sitekeeper-site, /usr/local/sbin/sitekeeper-app
 EOF
 visudo -cqf /etc/sudoers.d/deploy.new || die "sudoers file did not validate"
 install -m 440 -o root -g root /etc/sudoers.d/deploy.new /etc/sudoers.d/deploy
@@ -294,10 +312,6 @@ else
   SSH_USERS_EXTRA=""
 fi
 
-log "Sites: /srv/sites/<domain>/{releases,current}"
-install -d -m 755 -o deploy -g deploy /srv/sites
-install -d -m 755 -o root -g root /etc/caddy/sites
-
 log "Docker: published ports on 127.0.0.1 only, no new privileges, deploy not in the docker group"
 # "ip": a port published without an address lands on 127.0.0.1, not on every interface (Docker's
 # own iptables rules would bypass ufw). The compose files say 127.0.0.1 anyway (lib/apps.js).
@@ -344,6 +358,10 @@ iptables -C DOCKER-USER -d 169.254.169.254/32 -j DROP || die "containers can sti
 
 log "Apps: server/apps/<name> -> /etc/sitekeeper/apps/<name> (root's), data in /srv/apps/<name>/data"
 install -d -m 755 -o root -g root /etc/sitekeeper /etc/sitekeeper/apps /srv/apps
+# The apps the configuration has, for sitekeeper-app remove: it refuses these.
+for src in "$HERE"/apps/*/compose.yaml; do
+  if [ -f "$src" ]; then basename "$(dirname "$src")"; fi
+done > /etc/sitekeeper/apps.list
 for src in "$HERE"/apps/*/; do
   [ -f "$src/compose.yaml" ] || continue
   app=$(basename "$src")
@@ -360,6 +378,10 @@ for src in "$HERE"/apps/*/; do
     echo "$out" >&2; die "$app: compose.yaml did not validate"
   fi
   echo "$app: installed (start it with hostctl app deploy $app <tag>)"
+done
+for src in /etc/sitekeeper/apps/*/; do
+  app=$(basename "$src")
+  [ ! -d "$src" ] || grep -qxF -e "$app" /etc/sitekeeper/apps.list || echo "$app: no longer in server/apps, but still here (hostctl app remove $app)"
 done
 # The nightly database backups (sitekeeper-app backup --all), before the 03:30 upgrade.
 cat > /etc/systemd/system/sitekeeper-app-backup.service <<'EOF'

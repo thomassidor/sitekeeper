@@ -1,7 +1,9 @@
 'use strict';
 // deploy, rollback, site check and dns verify's questions against a stand-in ssh on PATH, which runs the
-// server's commands here with /srv/sites pointed at a temporary folder (and fails, or stops reading, when
-// told to). hostctl runs as a process of its own, so its exit code and messages are tested too.
+// server's commands here with /srv/sites and /srv/uploads pointed at temporary folders (and fails, or stops
+// reading, when told to). Run as root, the commands run as another user, as deploy, and only what goes
+// through sudo (sitekeeper-site) as root. hostctl runs as a process of its own, so its exit code and
+// messages are tested too.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -11,20 +13,33 @@ const { spawnSync } = require('node:child_process');
 const { toPrune } = require('../lib/deploy');
 
 const HOSTCTL = path.join(__dirname, '..', 'bin', 'hostctl');
+const HELPER = path.join(__dirname, '..', 'server', 'sbin', 'sitekeeper-site');
+const isRoot = process.platform === 'linux' && process.getuid() === 0;
+const DEPLOY = isRoot ? 12345 : process.getuid?.();
+const AS_DEPLOY = isRoot ? `setpriv --reuid=${DEPLOY} --regid=${DEPLOY} --clear-groups --` : '';
 const skip = process.platform !== 'linux' && 'the stand-in server needs GNU tools';
 
 function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-deploy-'));
-  const [srv, bin, build] = ['srv', 'bin', 'build'].map((d) => { fs.mkdirSync(path.join(root, d)); return path.join(root, d); });
+  fs.chmodSync(root, 0o755);
+  const [srv, up, stage, caddy, bin, build] = ['srv', 'up', 'stage', 'caddy', 'bin', 'build'].map((d) => { fs.mkdirSync(path.join(root, d)); return path.join(root, d); });
+  fs.chownSync(up, DEPLOY, DEPLOY);
+  fs.writeFileSync(path.join(bin, 'sitekeeper-site'), fs.readFileSync(HELPER, 'utf8')
+    .replace(/^SITES=.*$/m, `SITES=${srv}`).replace(/^UPLOADS=.*$/m, `UPLOADS=${up}`).replace(/^STAGE=.*$/m, `STAGE=${stage}`)
+    .replace(/^CADDY=.*$/m, `CADDY=${caddy}`).replace(/^OWNER=.*$/m, `OWNER=${DEPLOY}`).replace('-user root', `-user ${process.getuid()}`), { mode: 0o755 });
+  // BEFORE: what someone else with deploy's key does just before a command that contains BEFORE_CMD.
   fs.writeFileSync(path.join(bin, 'ssh'), `#!/bin/bash
 cmd="\${@: -1}"
 [ "$cmd" = "bash -s" ] && cmd=$(cat)
 if [ -n "$FAIL" ] && [[ "$cmd" == *"$FAIL"* ]]; then echo "stand-in failure" >&2; exit 1; fi
-bash -c "\${cmd//\\/srv\\/sites/${srv}}"
+if [ -n "$BEFORE" ] && [[ "$cmd" == *"$BEFORE_CMD"* ]]; then ${AS_DEPLOY} bash -c "$BEFORE"; fi
+cmd=\${cmd//\\/srv\\/sites/${srv}}; cmd=\${cmd//\\/srv\\/uploads/${up}}; cmd=\${cmd//\\/usr\\/local\\/sbin/${bin}}; cmd=\${cmd//\\/etc\\/caddy\\/sites/${caddy}}
+if [[ "$cmd" == "sudo -n "* ]]; then exec bash -c "\${cmd#sudo -n }"; fi
+exec ${AS_DEPLOY} bash -c "$cmd"
 `, { mode: 0o755 });
   const site = path.join(srv, 'example.com');
   return {
-    root, bin, site, build,
+    root, bin, site, build, up, stage, caddy,
     write: (name, text, mode = 0o644) => { fs.mkdirSync(path.dirname(path.join(build, name)), { recursive: true }); fs.writeFileSync(path.join(build, name), text); fs.chmodSync(path.join(build, name), mode); },
     run: (args, env = {}) => spawnSync(process.execPath, [HOSTCTL, ...args], { encoding: 'utf8', timeout: 30000, env: { ...process.env, HOME: root, SITEKEEPER_ROOT: path.join(__dirname, '..', 'examples'), PATH: `${bin}:${process.env.PATH}`, ...env } }),
     releases: () => fs.readdirSync(path.join(site, 'releases')).filter((n) => !n.includes('.manifest')).sort(),
@@ -54,6 +69,7 @@ test('a deploy that fails leaves no release behind, and rollback goes to the one
     assert.match(failed.stderr, /current is unchanged/);
     assert.strictEqual(s.live(), 'one');
     assert.strictEqual(s.releases().length, 1);
+    assert.deepStrictEqual(fs.readdirSync(path.join(s.up, 'example.com')), []);
 
     // One that couldn't even be tidied up (the connection went): never rolled back to, pruned next time.
     const partial = '2001-01-01T00-00-00Z';
@@ -85,6 +101,116 @@ test('files only their owner may read can be read by Caddy, and symlinks are nam
     assert.match(ok(s.run(['deploy', 'example.com', '--dir', s.build])), /not uploaded.*link\.html/);
     assert.strictEqual(fs.statSync(path.join(s.site, 'current', 'sub', 'private.js')).mode & 0o777, 0o644);
     assert.ok(!fs.existsSync(path.join(s.site, 'current', 'link.html')));
+  } finally { s.done(); }
+});
+
+test('a link in an upload is refused by the helper, and nothing of it goes live', { skip }, () => {
+  const s = setup();
+  try {
+    s.write('index.html', 'one');
+    s.write('sub/a.js', 'a');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    s.age();
+    s.write('index.html', 'two');
+    const up = `cd ${s.up}/example.com/2*`;
+    // Put there after hostctl's own checks: a link to a file, one to a folder, the release itself, a pipe.
+    for (const BEFORE of [`${up}; ln -s /etc/hostname key.txt`, `${up}; ln -s /etc sub/etc`, `cd ${s.up}/example.com; r=$(ls); mv $r x; ln -s /etc $r`, `${up}; mkfifo sub/pipe`]) {
+      const r = s.run(['deploy', 'example.com', '--dir', s.build], { BEFORE, BEFORE_CMD: 'sitekeeper-site publish' });
+      assert.strictEqual(r.status, 1, BEFORE);
+      assert.match(r.stderr, /release \S+ is refused: .*no links/, BEFORE);
+      assert.strictEqual(s.live(), 'one');
+      assert.strictEqual(s.releases().length, 1);
+      assert.deepStrictEqual(fs.readdirSync(s.stage), []);
+      fs.rmSync(path.join(s.up, 'example.com'), { recursive: true });
+      fs.mkdirSync(path.join(s.up, 'example.com'));
+      fs.chownSync(path.join(s.up, 'example.com'), DEPLOY, DEPLOY);
+    }
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    assert.strictEqual(s.live(), 'two');
+  } finally { s.done(); }
+});
+
+test('rollback refuses a release with a link in it; a deploy leaves such a link behind', { skip }, () => {
+  const s = setup();
+  try {
+    s.write('index.html', 'one');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    s.age();
+    const [first] = s.releases();
+    s.write('index.html', 'two');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    // As a release from before the folders were root's could have.
+    fs.symlinkSync('/etc', path.join(s.site, 'releases', first, 'etc'));
+    assert.match(s.run(['rollback', 'example.com']).stderr, /is refused: .*\/etc/);
+    assert.strictEqual(s.live(), 'two');
+    s.age();
+    fs.symlinkSync('/etc', path.join(s.site, 'current', 'etc'));
+    fs.lchownSync(path.join(s.site, 'current', 'etc'), DEPLOY, DEPLOY);
+    s.write('index.html', 'three');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    assert.strictEqual(s.live(), 'three');
+    assert.ok(!fs.readdirSync(path.join(s.site, 'current')).includes('etc'));
+  } finally { s.done(); }
+});
+
+test('once a release is live, deploy can\'t add a link to it, point current elsewhere or move the site away', { skip: skip || (!isRoot && 'needs root') }, () => {
+  const s = setup();
+  try {
+    s.write('index.html', 'one');
+    s.write('sub/a.js', 'a', 0o666);
+    fs.chmodSync(path.join(s.build, 'sub'), 0o777);
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    const asDeploy = (cmd) => spawnSync('bash', ['-c', `cd '${s.site}' && ${AS_DEPLOY} bash -c '${cmd}'`], { encoding: 'utf8' });
+    assert.strictEqual(asDeploy('cat current/sub/a.js').stdout, 'a');
+    for (const cmd of ['ln -s /etc current/etc', 'ln -s /etc current/sub/etc', 'ln -sfn /etc current', 'rm current/sub/a.js', 'mv releases r', 'mv ../example.com ../x', 'mkdir ../other.example']) {
+      assert.notStrictEqual(asDeploy(cmd).status, 0, cmd);
+    }
+    assert.deepStrictEqual(fs.readdirSync(path.join(s.site, 'current')).sort(), ['index.html', 'sub']);
+    assert.strictEqual(s.live(), 'one');
+    // A file of someone else's, as a folder swapped for a link while the helper reads it could bring in.
+    const rel = path.join(s.up, 'example.com', '2026-01-01T00-00-00Z');
+    fs.mkdirSync(rel);
+    fs.writeFileSync(path.join(rel, 'index.html'), 'x');
+    const r = spawnSync(path.join(s.bin, 'sitekeeper-site'), ['publish', 'example.com', path.basename(rel)], { input: '{}', encoding: 'utf8' });
+    assert.strictEqual(r.status, 1);
+    assert.match(r.stderr, /is refused: .*\/index\.html/);
+    assert.strictEqual(s.live(), 'one');
+  } finally { s.done(); }
+});
+
+test('sitekeeper-site takes only domains and releases, and never deletes what is live', { skip }, () => {
+  const s = setup();
+  const helper = (...args) => spawnSync(path.join(s.bin, 'sitekeeper-site'), args, { input: '{}', encoding: 'utf8' });
+  try {
+    s.write('index.html', 'one');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    const [live] = s.releases();
+    for (const bad of ['', '..', '../example.com', 'a/b.com', 'example.com/releases', '-x.com']) assert.match(helper('purge', bad).stderr, /not a domain/, bad);
+    for (const bad of ['', '..', `../releases/${live}`, `${live}/sub`, '*']) for (const cmd of ['publish', 'switch', 'prune']) assert.match(helper(cmd, 'example.com', bad).stderr, /not a release/, `${cmd} ${bad}`);
+    assert.match(helper('publish', 'example.com', live).stderr, /exists already/);
+    assert.match(helper('switch', 'example.com', '2001-01-01T00-00-00Z').stderr, /no release/);
+    assert.match(helper('prune', 'example.com', live).stderr, /is the current release/);
+    // site remove --files: refused while Caddy serves it.
+    fs.writeFileSync(path.join(s.caddy, 'example.com.caddy'), '');
+    assert.match(helper('purge', 'example.com').stderr, /still has a Caddy config/);
+    assert.strictEqual(s.live(), 'one');
+    fs.unlinkSync(path.join(s.caddy, 'example.com.caddy'));
+    assert.match(s.run(['site', 'remove', 'example.com', '--files']).stderr, /site\.yaml still exists/);
+    fs.renameSync(s.site, s.site.replace('example.com', 'old.example.net'));
+    fs.mkdirSync(path.join(s.up, 'old.example.net'));
+    fs.chownSync(path.join(s.up, 'old.example.net'), DEPLOY, DEPLOY);
+    assert.match(ok(s.run(['site', 'remove', 'old.example.net', '--files'])), /deleted .*old\.example\.net/);
+    assert.deepStrictEqual([fs.readdirSync(path.dirname(s.site)), fs.readdirSync(s.up)], [[], ['example.com']]);
+  } finally { s.done(); }
+});
+
+test('a server without sitekeeper-site is told apart, before anything is uploaded', { skip }, () => {
+  const s = setup();
+  try {
+    s.write('index.html', 'one');
+    fs.unlinkSync(path.join(s.bin, 'sitekeeper-site'));
+    assert.match(s.run(['deploy', 'example.com', '--dir', s.build]).stderr, /no sitekeeper-site yet: .*bootstrap/);
+    assert.deepStrictEqual(fs.readdirSync(s.up), []);
   } finally { s.done(); }
 });
 

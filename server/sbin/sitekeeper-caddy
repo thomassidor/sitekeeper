@@ -13,8 +13,8 @@
 # or /_tk/* without logging, for tallykeeper), or the root /srv/status (a status site, sitekeeper-status's
 # file). No import, no other root, no other proxy, no
 # placeholders but {uri}, {path} and {err.status_code}, no braces in comments, no backslash or backtick: this helper can't
-# be used to read Caddy's private keys or reach its admin API. (deploy owns the
-# release folders, so a symlink there still could: `hostctl health` looks for symlinks.)
+# be used to read Caddy's private keys or reach its admin API. (Nor can a symlink in a release: those
+# folders are root's, and sitekeeper-site checks what goes into them.)
 #
 # Then it writes /etc/caddy/sites/<domain>.caddy, validates the whole config as the caddy user,
 # and reloads Caddy. If validation fails, the previous file is put back and Caddy is not touched. If

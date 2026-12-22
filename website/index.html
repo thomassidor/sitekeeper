@@ -48,7 +48,7 @@ example.com: 17 files locally; live release 2026-12-13T19-57-17Z
     </article>
     <article>
       <h3>Deploys without rsync</h3>
-      <p>sha256 manifests decide what changed. Only those files go up, with <code>tar</code> over <code>ssh</code>, into a hardlinked release. Every file is checked, then a symlink switches atomically.</p>
+      <p>sha256 manifests decide what changed. Only those files go up, with <code>tar</code> over <code>ssh</code>, into a hardlinked release. Every file is checked, a root helper refuses any link out of the release, then <code>current</code> switches atomically.</p>
     </article>
     <article>
       <h3>Preview first</h3>
