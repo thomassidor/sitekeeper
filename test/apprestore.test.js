@@ -1,5 +1,5 @@
 'use strict';
-// server/sbin/sitekeeper-app restore and backup, run against temporary folders: a copy of the helper
+// server/sbin/sitekeeper-app deploy, rollback, restore and backup, run against temporary folders: a copy of the helper
 // with APPS and DATA pointed there, and a stand-in docker on PATH that records what it was asked.
 // Needs root (chown to the app's uid, setpriv) and sqlite3, so it is skipped elsewhere.
 const test = require('node:test');
@@ -37,9 +37,9 @@ echo "$*" >> "${root}/docker.log"
 case "$*" in
   *" ps -q"*) [ -e "${root}/running" ] && echo abc123 ;;
   *" stop"*) rm -f "${root}/running" ;;
-  *" up -d"*) touch "${root}/running" ;;
+  *" up -d"*) [ ! -e "${root}/up-fails" ] || { echo "no space left on device" >&2; exit 1; }; touch "${root}/running" ;;
   "inspect -f {{.State.Running}}"*) [ -e "${root}/running" ] && echo true || echo false ;;
-  inspect*) echo healthy ;;
+  inspect*) if grep -qx "TAG=$(cat "${root}/bad" 2>/dev/null)" "${apps}/demo/.env"; then echo unhealthy; else echo healthy; fi ;;
   *" pull"*) ;;
 esac
 exit 0
@@ -163,5 +163,54 @@ test('restore from one of the app\'s own backups: the backup stays, the current 
       assert.match(String(b.stderr), /backup/);
     }
     assert.strictEqual(valueIn(path.join(s.data, 'data', 'demo.db')), 'before');
+  } finally { s.done(); }
+});
+
+const tags = (s) => ['.env', '.env.previous'].map((f) => (fs.existsSync(path.join(s.apps, f)) ? fs.readFileSync(path.join(s.apps, f), 'utf8').trim() : null));
+
+test('deploy: the old container still running is not the new one being healthy', { skip: why }, () => {
+  const s = setup({ running: true, compose: 'services: {}\n' });
+  try {
+    fs.writeFileSync(path.join(s.root, 'up-fails'), '');
+    const r = s.run(['deploy', 'demo', '2.0.0']);
+    assert.notStrictEqual(r.status, 0);
+    assert.doesNotMatch(String(r.stdout), /running 2\.0\.0/);
+    assert.match(String(r.stderr), /could not start demo:2\.0\.0/);
+    assert.deepStrictEqual(tags(s), ['TAG=1.0.0', null]);
+  } finally { s.done(); }
+});
+
+test('rollback to a version that fails goes back to the one that ran', { skip: why }, () => {
+  const s = setup({ running: true, compose: 'services: {}\n' });
+  try {
+    assert.strictEqual(s.run(['deploy', 'demo', '2.0.0']).status, 0);
+    assert.deepStrictEqual(tags(s), ['TAG=2.0.0', 'TAG=1.0.0']);
+    fs.writeFileSync(path.join(s.root, 'bad'), '1.0.0');
+    const r = s.run(['rollback', 'demo']);
+    assert.notStrictEqual(r.status, 0);
+    assert.match(String(r.stderr), /1\.0\.0 did not become healthy; back on 2\.0\.0/);
+    assert.deepStrictEqual(tags(s), ['TAG=2.0.0', 'TAG=1.0.0']);
+    fs.rmSync(path.join(s.root, 'bad'));
+    assert.strictEqual(s.run(['rollback', 'demo']).status, 0);
+    assert.deepStrictEqual(tags(s), ['TAG=1.0.0', 'TAG=2.0.0']);
+  } finally { s.done(); }
+});
+
+test('backup --all: one app\'s broken database doesn\'t cost the others their backup; no apps is fine', { skip: why }, () => {
+  const s = setup();
+  try {
+    fs.writeFileSync(path.join(s.data, 'data', 'demo.db'), 'not a database, and long enough to look at'.repeat(50));
+    const etc = path.join(s.root, 'etc', 'later'); const data = path.join(s.root, 'srv', 'later', 'data');
+    fs.mkdirSync(etc); fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(path.join(etc, 'compose.yaml'), '');
+    fs.writeFileSync(path.join(etc, 'app.yaml'), `uid: ${UID}\nsqlite: later.db\n`);
+    fs.writeFileSync(path.join(data, 'later.db'), makeDb(s.root, 'v'));
+    fs.chownSync(data, UID, UID); fs.chownSync(path.join(data, 'later.db'), UID, UID);
+    const r = s.run(['backup', '--all']);
+    assert.notStrictEqual(r.status, 0); // so the nightly unit fails, and health says so
+    assert.match(String(r.stderr), /not backed up: demo$/m);
+    assert.strictEqual(fs.readdirSync(path.join(s.root, 'srv', 'later', 'backups')).length, 1);
+    fs.rmSync(path.join(s.root, 'etc', 'demo'), { recursive: true }); fs.rmSync(etc, { recursive: true });
+    assert.strictEqual(s.run(['backup', '--all']).status, 0);
   } finally { s.done(); }
 });

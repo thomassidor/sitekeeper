@@ -70,7 +70,9 @@ start() {
   local tag=$1 id state i
   printf 'TAG=%s\n' "$tag" > "$dir/.env.new"
   mv "$dir/.env.new" "$dir/.env"
-  compose up -d --remove-orphans >&2
+  # Checked here: a caller's `if start` turns set -e off, and the old container, still up and healthy
+  # when the new one couldn't be made, would pass for it below.
+  compose up -d --remove-orphans >&2 || { echo "sitekeeper-app: docker compose could not start $app:$tag" >&2; return 1; }
   for ((i = 0; i < HEALTH_WAIT; i += 2)); do
     id=$(container)
     state=$([ -n "$id" ] && docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)
@@ -202,7 +204,11 @@ case "$cmd" in
     [ $# -eq 2 ] || die "usage: sitekeeper-app rollback <app>"
     old=$(tag_now); prev=$(tag_before)
     [ -n "$prev" ] || die "$app has no earlier tag to go back to"
-    start "$prev" || die "$prev did not become healthy either"
+    if ! start "$prev"; then
+      [ -n "$old" ] && [ "$old" != "$prev" ] || die "$prev did not become healthy"
+      start "$old" || die "$prev did not become healthy, and going back to $old failed too"
+      die "$prev did not become healthy; back on $old"
+    fi
     printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
     echo "sitekeeper-app: $app is back on $prev (healthy); $old is now the one to roll back to" ;;
   secret)
@@ -231,7 +237,14 @@ case "$cmd" in
     compose logs --no-color --tail 200 ;;
   backup)
     if [ "$app" = --all ]; then
-      for f in "$APPS"/*/compose.yaml; do [ -e "$f" ] && backup "$(basename "$(dirname "$f")")"; done
+      # Each in a process of its own: one app's failed backup must not cost the others theirs.
+      failed=
+      for f in "$APPS"/*/compose.yaml; do
+        [ -e "$f" ] || continue
+        a=$(basename "$(dirname "$f")")
+        bash "$0" backup "$a" || failed="$failed $a"
+      done
+      [ -z "$failed" ] || die "not backed up:$failed"
     else backup "$app"; fi ;;
   restore)
     restore "${3:-}" ;;
