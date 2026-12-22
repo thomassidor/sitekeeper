@@ -85,6 +85,66 @@ test('a deploy that fails leaves no release behind, and rollback goes to the one
   } finally { s.done(); }
 });
 
+test('deploy --dry-run says what a deploy does, and changes nothing', { skip }, () => {
+  const s = setup();
+  const tree = () => spawnSync('find', [s.root, '-printf', '%P %y %i %n %s %T@ %l\n'], { encoding: 'utf8' }).stdout.split('\n').sort();
+  // Only what reads: a dry run that got further would fail here.
+  const dry = () => {
+    const before = tree();
+    const out = ok(s.run(['deploy', 'example.com', '--dir', s.build, '--dry-run'], { FAIL: 'sudo' }));
+    assert.deepStrictEqual(tree(), before);
+    return out;
+  };
+  try {
+    s.write('index.html', 'one');
+    s.write('sub/old.js', 'old');
+    let out = dry();
+    assert.match(out, /live release none/);
+    assert.match(out, /add +index\.html \(3 bytes\)/);
+    assert.match(out, /would delete: none/);
+    assert.match(out, /Dry run: nothing was changed/);
+
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    assert.match(dry(), /Already live\. Nothing to do\./);
+    for (const text of ['two', 'three']) {
+      s.age();
+      s.write('index.html', text);
+      ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    }
+    s.age();
+    fs.mkdirSync(path.join(s.site, 'releases', '2001-01-01T00-00-00Z')); // an upload that never finished
+    const before = s.releases();
+    assert.strictEqual(before.length, 4);
+    s.write('index.html', 'four!');
+    s.write('new.js', 'new');
+    fs.rmSync(path.join(s.build, 'sub'), { recursive: true });
+    out = dry();
+    assert.match(out, /2 to upload, 1 to remove, 0 unchanged/);
+    assert.match(out, /change index\.html \(5 bytes\)\n +add +new\.js \(3 bytes\)\n +remove sub\/old\.js\n/);
+    assert.strictEqual(s.live(), 'three');
+
+    // The deploy itself then deletes the releases the dry run named.
+    const named = out.match(/would delete: (.*)/)[1].split(', ');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build]));
+    assert.strictEqual(s.live(), 'four!');
+    assert.strictEqual(named.length, 2);
+    assert.deepStrictEqual(before.filter((r) => !s.releases().includes(r)), named);
+  } finally { s.done(); }
+});
+
+test('an option deploy doesn\'t have stops it before it reaches the server', { skip }, () => {
+  const s = setup();
+  try {
+    s.write('index.html', 'one');
+    const asked = path.join(s.root, 'asked');
+    fs.writeFileSync(path.join(s.bin, 'ssh'), `#!/bin/bash\ntouch '${asked}'\n`, { mode: 0o755 });
+    const r = s.run(['deploy', 'example.com', '--dir', s.build, '--dryrun']);
+    assert.strictEqual(r.status, 1);
+    assert.match(r.stderr, /^hostctl: deploy has no option --dryrun, so nothing was done\. It takes --dir <value>, --dry-run\.$/m);
+    assert.ok(!fs.existsSync(asked));
+  } finally { s.done(); }
+});
+
 test('prune: uploads that never finished don\'t count among the releases kept', () => {
   const r = (name, complete = true) => ({ name, complete });
   assert.deepStrictEqual(toPrune({ current: '6', list: [r('1'), r('2'), r('3', false), r('4'), r('5', false), r('6'), r('7', false)] }), ['1', '3', '5']);
