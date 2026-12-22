@@ -49,6 +49,9 @@ test('configs that reach beyond the site are refused', { skip: !hasBash && 'no b
     'example.com, :80 {\n}\n',
     'example.com {\n\tfile_server\n',
     '# nothing\n',
+    // Caddy fills in {$HOME:...} before it sees the comment: it would read root, not header, at site level.
+    'example.com {\n\t# {$HOME:\n\theader {\n\t# }\n\troot "/var/lib/caddy"\n\t# {$HOME:\n\t}\n\tfile_server\n}\n',
+    'example.com {\n\t# {$X}\n\tfile_server\n}\n',
     // Proxies: only to 127.0.0.1:4300-4399, nothing else in the /_tk/ handler.
     'example.com {\n\treverse_proxy 127.0.0.1:2019\n}\n',
     'example.com {\n\treverse_proxy unix//run/caddy/admin.sock\n}\n',
