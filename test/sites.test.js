@@ -41,6 +41,15 @@ test('live config: bare address, no internal TLS, first cache rule wins', () => 
   assert.match(c, /\thandle_errors \{\n\t\theader \{\n\t\t\tX-Content-Type-Options "nosniff"\n\t\t\tCache-Control "no-store"\n\t\t\t-Server\n\t\t\}\n\t\trespond "" \{err\.status_code\}\n\t\}/);
 });
 
+test('log: false leaves out the access log, on every block', () => {
+  const app = { domain: 'stats.example.com', type: 'app', app: 'tallykeeper', live: true, aliases: ['s.example.com'] };
+  assert.strictEqual(caddyConfig(validate(app, 'stats.example.com')).match(/\tlog \{/g).length, 3);
+  const docs = [app, { ...base, live: true }, { domain: 'example.com', type: 'redirect', to: 'https://example.org', live: true }];
+  for (const doc of docs) assert.doesNotMatch(caddyConfig(validate({ ...doc, log: false }, doc.domain)), /log/);
+  assert.throws(() => validate({ ...app, log: 'no' }, 'stats.example.com'), /log is true or false/);
+  assert.throws(() => validate({ domain: 'example.com', type: 'status', log: true }, 'example.com'), /a status site has no log/);
+});
+
 test('redirect site: one block for the domain and its aliases, path kept', () => {
   const doc = { domain: 'example.dk', type: 'redirect', to: 'https://example.com', aliases: ['www.example.dk'] };
   const log = '\tlog {\n\t\toutput file /var/log/caddy/example.dk.access.log {\n\t\t\troll_size 10MiB\n\t\t\troll_keep 5\n\t\t\troll_keep_for 14d\n\t\t}\n\t}\n';
