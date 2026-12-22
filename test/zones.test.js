@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { diff, isMail, formatChange } = require('../lib/zones');
+const { diff, isMail, formatChange, zoneChanges, applyOrder } = require('../lib/zones');
 const hetzner = require('../lib/hetzner');
 
 const rec = (name, type, values, ttl = null) => ({ name, type, ttl, values });
@@ -47,4 +47,27 @@ test('client paginates record sets and sends the token', async () => {
   assert.strictEqual(sets.length, 2);
   assert.match(calls[0].url, /\/v1\/zones\/example\.com\/rrsets\?page=1/);
   assert.strictEqual(calls[0].auth, 'Bearer t0k');
+});
+
+test('the zone\'s default ttl is part of the plan', async () => {
+  const file = { ttl: 300, records: [rec('@', 'A', ['203.0.113.10'])] };
+  const rrsets = [{ name: '@', type: 'A', ttl: null, records: [{ value: '203.0.113.10' }] }];
+  assert.deepStrictEqual(zoneChanges(file, { ttl: 3600 }, rrsets).map(formatChange), ["~ the zone's default ttl 3600 -> 300"]);
+  assert.deepStrictEqual(zoneChanges(file, { ttl: 300 }, rrsets), []);
+  assert.deepStrictEqual(zoneChanges({ ...file, ttl: null }, { ttl: 3600 }, rrsets), []); // the file doesn't say
+  assert.deepStrictEqual(zoneChanges(file, null, []).map((c) => c.op), ['create']); // created with it
+
+  let sent;
+  const fetchImpl = async (url, init) => { sent = [init.method, new URL(url).pathname, init.body]; return { ok: true, status: 201, text: async () => '{}' }; };
+  await hetzner.client('t0k', { fetchImpl }).changeZoneTTL('example.com', 300);
+  assert.deepStrictEqual(sent, ['POST', '/v1/zones/example.com/actions/change_ttl', '{"ttl":300}']);
+});
+
+test('apply creates before it deletes, except where a CNAME can\'t share the name', () => {
+  const plan = (want, have) => applyOrder(diff(want, have)).map((c) => `${c.op} ${c.record.name} ${c.record.type}`);
+  assert.deepStrictEqual(plan([rec('new', 'A', ['203.0.113.10'])], [rec('old', 'A', ['203.0.113.10'])]), ['create new A', 'delete old A']);
+  // A and AAAA give way to a CNAME, and the other way round.
+  assert.deepStrictEqual(plan([rec('art', 'CNAME', ['example.com.'])], [rec('art', 'A', ['203.0.113.10']), rec('old', 'A', ['203.0.113.10']), rec('art', 'AAAA', ['2001:db8::1'])]),
+    ['delete art A', 'delete art AAAA', 'create art CNAME', 'delete old A']);
+  assert.deepStrictEqual(plan([rec('art', 'A', ['203.0.113.10'])], [rec('art', 'CNAME', ['example.com.'])]), ['delete art CNAME', 'create art A']);
 });

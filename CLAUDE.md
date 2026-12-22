@@ -22,7 +22,7 @@ This repo is the code: `bin/hostctl`, `lib/`, `server/bootstrap.sh` and the help
   SSH is keys only, with root login off. The Hetzner Cloud Firewall and ufw allow only 22, 80 and 443. Unattended upgrades reboot at 04:30 in the server's time zone. cloud-init's network hotplug rule (installed by Hetzner's image) skips Docker's veth and bridge devices: one whose random address starts with `86:` made `cloud-init-hotplugd.service` fail.
 - **Caddy** handles HTTPS automatically, serves static sites from `/srv/sites/<domain>/current` and proxies to apps. Its admin API is a Unix socket only Caddy can use (`/run/caddy/admin.sock`), and its service runs with a tightened systemd drop-in. `sitekeeper-caddy` accepts only site files shaped like the ones `lib/sites.js` generates, so extend both together. Caddy updates itself through unattended-upgrades.
 - **Static deploys:** build locally (Windows or Linux). `hostctl deploy`:
-  - compares sha256 manifests
+  - compares sha256 manifests (a release's is written last, so a release without one is an upload that never finished: the failed deploy or the next one deletes it, and it's never counted among the three kept or rolled back to)
   - makes `releases/<UTC timestamp>/` as a hardlinked copy of the live release
   - uploads only the changed files, with `tar` over `ssh` (no rsync)
   - checks every file with `sha256sum`
@@ -97,6 +97,7 @@ bin/hostctl status                         same as server status
 ```
 
 - **Tokens:** one `HETZNER_TOKEN_<PROJECT>` per Hetzner project in `.env`. Each zone file, and `server.yaml`, names its project.
+- **Settings the server reads itself** (`name`, `timezone`, `admin_user` and `duo_user` in `server.yaml`; `uid`, `sqlite` and `keep_backups` in `app.yaml`): `bootstrap.sh` and `sitekeeper-app` read them with sed, so they're written plainly, `key: value` without quotes. `hostctl check` refuses anything else (`lib/settings.js`).
 - **Stack:** Node 20+, CommonJS, one dependency (`yaml`). No build step. Tests use `node --test`.
 
 ## Zone file format (`dns/<zone>.yaml`)
@@ -124,6 +125,7 @@ The endpoints hostctl uses. For anything else, check https://docs.hetzner.cloud 
 - `GET /zones/{id_or_name}`: the zone, including `authoritative_nameservers.assigned`
 - `POST /zones` `{name, mode: "primary", ttl?, zonefile?}`: create, optionally from a zone file
 - `POST /zones/{z}/actions/import_zonefile` `{zonefile}`
+- `POST /zones/{z}/actions/change_ttl` `{ttl}`: the zone's default TTL
 - `GET /zones/{z}/rrsets?page=&per_page=`: record sets `{name, type, ttl, records: [{value, comment?}]}`
 - `POST /zones/{z}/rrsets` `{name, type, ttl?, records}`
 - `POST /zones/{z}/rrsets/{name}/{type}/actions/set_records` `{records}`
