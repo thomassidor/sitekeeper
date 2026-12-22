@@ -1,5 +1,5 @@
 'use strict';
-// server/sbin/sitekeeper-app deploy (and the images it removes), rollback, restore and backup, run against temporary folders: a copy of the helper
+// server/sbin/sitekeeper-app deploy (and the images it removes), rollback, restore, backup and remove, run against temporary folders: a copy of the helper
 // with APPS and DATA pointed there, and a stand-in docker on PATH that records what it was asked.
 // Needs root (chown to the app's uid, setpriv) and sqlite3, so it is skipped elsewhere.
 const test = require('node:test');
@@ -29,7 +29,8 @@ function setup({ running = false, appYaml = '', compose = 'env_file: [secrets.en
   fs.writeFileSync(path.join(apps, 'demo', '.env'), 'TAG=1.0.0\n');
   fs.writeFileSync(path.join(apps, 'demo', 'secrets.env'), '');
   const helper = fs.readFileSync(HELPER, 'utf8')
-    .replace(/^APPS=.*$/m, `APPS=${apps}`).replace(/^DATA=.*$/m, `DATA=${data}`).replace(/^HEALTH_WAIT=.*$/m, 'HEALTH_WAIT=4');
+    .replace(/^APPS=.*$/m, `APPS=${apps}`).replace(/^DATA=.*$/m, `DATA=${data}`).replace(/^HEALTH_WAIT=.*$/m, 'HEALTH_WAIT=4')
+    .replace(/^LISTED=.*$/m, `LISTED=${root}/apps.list`).replace(/^CADDY=.*$/m, `CADDY=${root}/caddy`);
   fs.writeFileSync(path.join(bin, 'sitekeeper-app'), helper, { mode: 0o755 });
   // compose ps -q gives an id while "running" exists; stop removes it, up makes it; inspect says healthy.
   // Images are lines "<repository> <tag>" in the file images: pull adds one, image rm takes one away,
@@ -38,11 +39,12 @@ function setup({ running = false, appYaml = '', compose = 'env_file: [secrets.en
 echo "$*" >> "${root}/docker.log"
 case "$*" in
   *" ps -q"*) [ -e "${root}/running" ] && echo abc123 ;;
-  *" stop"*) rm -f "${root}/running" ;;
+  *" stop"*|*" down "*) rm -f "${root}/running" ;;
+  *" start"*) touch "${root}/running" ;;
   *" up -d"*) [ ! -e "${root}/up-fails" ] || { echo "no space left on device" >&2; exit 1; }; touch "${root}/running" ;;
   "inspect -f {{.State.Running}}"*) [ -e "${root}/running" ] && echo true || echo false ;;
   inspect*) if grep -qx "TAG=$(cat "${root}/bad" 2>/dev/null)" "${apps}/demo/.env"; then echo unhealthy; else echo healthy; fi ;;
-  *" config --images") [ ! -e "${root}/config-fails" ] || exit 1; sed 's/^TAG=/example.test\\/demo:/' "${apps}/demo/.env" ;;
+  *" config --images") [ ! -e "${root}/config-fails" ] || exit 1; if [ -n "$TAG" ]; then echo "example.test/demo:$TAG"; exit; fi; sed 's/^TAG=/example.test\\/demo:/' "${apps}/demo/.env" ;;
   *" pull"*) sed 's/^TAG=/example.test\\/demo /' "${apps}/demo/.env.try" >> "${root}/images" ;;
   "image ls --format {{.Tag}} "*) awk -v r="\${*: -1}" '$1 == r { print $2 }' "${root}/images" | sort -u ;;
   "image rm "*)
@@ -291,5 +293,96 @@ test('backup --all: one app\'s broken database doesn\'t cost the others their ba
     assert.strictEqual(fs.readdirSync(path.join(s.root, 'srv', 'later', 'backups')).length, 1);
     fs.rmSync(path.join(s.root, 'etc', 'demo'), { recursive: true }); fs.rmSync(etc, { recursive: true });
     assert.strictEqual(s.run(['backup', '--all']).status, 0);
+  } finally { s.done(); }
+});
+
+// remove: an app that the last bootstrap run no longer found in server/apps.
+function removable(opts) {
+  const s = setup({ compose: DEMO, ...opts });
+  fs.writeFileSync(path.join(s.root, 'apps.list'), 'other\n');
+  fs.writeFileSync(path.join(s.root, 'images'), 'example.test/demo 0.9.0\nexample.test/demo 1.0.0\nexample.test/other 0.9.0\n');
+  fs.writeFileSync(path.join(s.apps, 'secrets.env'), 'API_KEY=hush\n');
+  fs.writeFileSync(path.join(s.data, 'data', 'demo.db'), makeDb(s.root, 'precious'));
+  fs.chownSync(path.join(s.data, 'data', 'demo.db'), UID, UID);
+  return s;
+}
+const backupsOf = (s) => fs.readdirSync(path.join(s.data, 'backups')).filter((n) => n.endsWith('.db'));
+
+test('remove: the app goes, its data stays with a last backup, and the plan says so first', { skip: why }, () => {
+  const s = removable({ running: true });
+  try {
+    fs.mkdirSync(path.join(s.root, 'caddy'));
+    fs.writeFileSync(path.join(s.root, 'caddy', 'demo.example.com.caddy'), 'demo.example.com {\n\treverse_proxy 127.0.0.1:4360\n}\n');
+    const plan = s.run(['remove-plan', 'demo']);
+    assert.strictEqual(plan.status, 0, String(plan.stderr));
+    const text = String(plan.stdout);
+    for (const line of [/running 1\.0\.0/, /backs up its database a last time/, /deletes its images: 0\.9\.0 1\.0\.0$/m, /secrets set: API_KEY/, /keeps .*data and 0 backup/, /demo\.example\.com still sends visitors/]) assert.match(text, line);
+    assert.doesNotMatch(text, /hush|DELETES/);
+    assert.doesNotMatch(s.log(), / stop| down|image rm/); // a plan changes nothing
+    assert.ok(fs.existsSync(path.join(s.root, 'running')));
+
+    const r = s.run(['remove', 'demo']);
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    assert.match(String(r.stdout), /backed up to .*\/backups\/demo-\d{8}T\d{6}Z\.db[^]*removed, with its configuration and secrets\n.*data is kept in/);
+    assert.ok(!fs.existsSync(s.apps));
+    assert.deepStrictEqual(images(s), ['example.test/other:0.9.0']);
+    assert.match(s.log(), / stop\n[^]* down --remove-orphans\n[^]*image rm/); // the container before its image
+    assert.strictEqual(valueIn(path.join(s.data, 'data', 'demo.db')), 'precious');
+    assert.strictEqual(valueIn(path.join(s.data, 'backups', backupsOf(s)[0])), 'precious');
+
+    // Its data can go later, when asked to.
+    assert.match(String(s.run(['remove-plan', 'demo', 'delete-data']).stdout), /gone already\n.*DELETES .*1 backup/);
+    assert.ok(fs.existsSync(s.data));
+    assert.strictEqual(s.run(['remove', 'demo', 'delete-data']).status, 0);
+    assert.ok(!fs.existsSync(s.data));
+    assert.match(String(s.run(['remove', 'demo']).stderr), /no app demo/);
+    // What a removal that was cut short left behind.
+    fs.mkdirSync(s.apps);
+    fs.writeFileSync(path.join(s.apps, 'secrets.env'), 'API_KEY=hush\n');
+    assert.strictEqual(s.run(['remove', 'demo']).status, 0);
+    assert.ok(!fs.existsSync(s.apps));
+  } finally { s.done(); }
+});
+
+test('remove refuses an app that server/apps still has, and anything it doesn\'t know', { skip: why }, () => {
+  const s = removable({ running: true });
+  try {
+    for (const args of [['remove', 'demo', 'data'], ['remove', 'demo', 'delete-data', 'x'], ['remove', '../demo'], ['remove', 'nosuch'], ['removes', 'demo']]) assert.notStrictEqual(s.run(args).status, 0, args.join(' '));
+    fs.writeFileSync(path.join(s.root, 'apps.list'), 'demo\nother\n');
+    for (const cmd of ['remove', 'remove-plan']) assert.match(String(s.run([cmd, 'demo', 'delete-data']).stderr), /had demo at the last bootstrap run/);
+    fs.rmSync(path.join(s.root, 'apps.list'));
+    assert.match(String(s.run(['remove', 'demo']).stderr), /no .*apps\.list/);
+    assert.strictEqual(s.log(), '');
+    assert.ok(fs.existsSync(path.join(s.apps, 'secrets.env')));
+  } finally { s.done(); }
+});
+
+test('remove stops when the last backup fails, and starts the app again', { skip: why }, () => {
+  const s = removable({ running: true });
+  try {
+    fs.writeFileSync(path.join(s.data, 'data', 'demo.db'), 'not a database, and long enough to look at'.repeat(50));
+    const r = s.run(['remove', 'demo']);
+    assert.notStrictEqual(r.status, 0);
+    assert.match(String(r.stderr), /last backup of demo failed, so nothing was removed/);
+    assert.ok(fs.existsSync(path.join(s.root, 'running')));
+    assert.ok(fs.existsSync(path.join(s.apps, 'secrets.env')));
+    assert.doesNotMatch(s.log(), / down|image rm/);
+  } finally { s.done(); }
+});
+
+test('remove: an app never deployed, and images another app uses', { skip: why }, () => {
+  const s = removable();
+  try {
+    fs.rmSync(path.join(s.apps, '.env'));
+    fs.rmSync(path.join(s.data, 'data', 'demo.db'));
+    const twin = path.join(s.root, 'etc', 'twin');
+    fs.mkdirSync(twin);
+    fs.writeFileSync(path.join(twin, 'compose.yaml'), DEMO.replace('  demo:', '  twin:'));
+    fs.writeFileSync(path.join(twin, '.env'), 'TAG=0.9.0\n');
+    assert.match(String(s.run(['remove-plan', 'demo']).stdout), /not running[^]*no database yet[^]*images: 1\.0\.0$/m);
+    const r = s.run(['remove', 'demo']);
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    assert.ok(!fs.existsSync(s.apps));
+    assert.deepStrictEqual(images(s), ['example.test/demo:0.9.0', 'example.test/other:0.9.0']);
   } finally { s.done(); }
 });

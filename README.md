@@ -57,7 +57,7 @@ One file per zone in `dns/`. `dns plan` diffs it against Hetzner's DNS API and `
 
 ### Deploys without rsync
 
-sha256 manifests decide what changed. Only those files go up, with `tar` over `ssh`, into a hardlinked copy of the live release. Every file is checked on the server, then a `current` symlink switches atomically. Three releases are kept, and `hostctl rollback` switches back.
+sha256 manifests decide what changed. Only those files go up, with `tar` over `ssh`, into a hardlinked copy of the live release. Every file is checked on the server. Then a root helper moves the release out of the deploy user's reach, refuses it if there's a symlink in it (Caddy would follow one), and switches a `current` symlink atomically. Three releases are kept, and `hostctl rollback` switches back.
 
 </td>
 <td valign="top">
@@ -161,7 +161,7 @@ A number the server couldn't read is `null`. Rates are averages over the minute 
 
 - 🟠 **Everything through hostctl.** No changes by hand on the server, in DNS or in Caddy. If the tool can't do something, it's extended in the repo first.
 - 🟠 **Plan before apply.** DNS changes are shown as a plan, and mail records are applied only after an explicit approval.
-- 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the Caddy and app helpers. Host keys are pinned in the repo.
+- 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the helpers for Caddy, the sites' files and the apps. Host keys are pinned in the repo.
 - 🟠 **The person keeps the keys.** Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.
 - 🟠 **Root only with the person's approval.** Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile. The push doesn't say which run it is, so approving it trusts the agent's machine.
 
@@ -176,7 +176,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
 | `hostctl deploy <domain> --dir <build>` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
-| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. `app secret` sets a secret on the server only. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. |
+| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. `app secret` sets a secret on the server only. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. `app remove` takes an app off the server that is no longer in the configuration, and keeps its data unless told otherwise. |
 | `hostctl check` | Check the whole configuration locally: server, zones, sites and apps. |
 | `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
 

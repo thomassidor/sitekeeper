@@ -93,6 +93,9 @@ const HELP = `hostctl <command>
   app restore <app> --file <db>   replace the app's SQLite database with a local file (the app is
                             stopped meanwhile; the old database is kept in its backups folder)
   app restore <app> --backup <name>   the same from one of the app's backups on the server (app status lists them)
+  app remove <app> [--delete-data] [--yes]   take an app off the server that is no longer in server/apps: a last
+                            backup, then its container, images, configuration and secrets go. Its data and
+                            backups stay, unless --delete-data (ask the owner first). Shows it all without --yes
   app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed)
   app login <user>          log the server's Docker in to app_registry, for private images (token on stdin)
 `;
