@@ -177,7 +177,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | `hostctl deploy <domain> --dir <build> [--dry-run]` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. `--dry-run` shows what it would do and changes nothing. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
 | `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. `app secret` sets a secret on the server only, if the app's `app.yaml` lists its name. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. `app remove` takes an app off the server that is no longer in the configuration, and keeps its data unless told otherwise. |
-| `hostctl check` | Check the whole configuration locally: server, zones, sites and apps. |
+| `hostctl check` | Check the whole configuration locally: server, zones, sites and apps, and whether any of them clash (a port, a uid, a site name, a CNAME). |
 | `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
 
 Run `bin/hostctl help` for every command. An option a command doesn't have is an error, and nothing is done. From PowerShell, use `bin\hostctl`.

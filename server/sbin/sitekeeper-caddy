@@ -7,8 +7,8 @@
 #
 # A site file may hold only what hostctl generates from site.yaml (lib/sites.js), exactly as it
 # writes it: site blocks for domain names, its own root under /srv/sites/<domain>/current,
-# file_server, encode, headers with plain values, cache matchers, redirects (every path, or matched
-# paths to https://<domain>{uri}), the error handler, an access log to
+# file_server, encode, headers with plain values, cache matchers (by path, and whether the file
+# exists), redirects (every path, or matched paths to https://<domain>{uri}), the error handler, an access log to
 # /var/log/caddy/<domain>.access.log, and a proxy to an app on 127.0.0.1:4300-4399 (the whole site,
 # /_tk/* without logging, for tallykeeper, or a path that is an app), or the root /srv/status (a status site, sitekeeper-status's
 # file). No import, no other root, no other proxy, no
@@ -100,7 +100,7 @@ check() {
       header)
         [[ "$line" =~ ^${hname}\ ${hval}$ || "$line" =~ ^-${hname}$ ]] || die "line $n: not allowed in a header block: $line" ;;
       matcher)
-        [[ "$line" =~ ^(not\ )?path\ ${paths}$ ]] || die "line $n: not allowed in a matcher: $line" ;;
+        [[ "$line" =~ ^(not\ )?path\ ${paths}$ || "$line" == "file {path}" || "$line" == "not file {path}" ]] || die "line $n: not allowed in a matcher: $line" ;;
       analytics)
         [[ "$line" = "log_skip" || "$line" =~ ^${proxy_line}$ ]] || die "line $n: not allowed in the /_tk/ handler: $line" ;;
       app)

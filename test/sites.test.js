@@ -170,3 +170,20 @@ test('live and spa are true or false: YAML reads "no" as a word, not as false', 
   for (const k of ['live', 'spa']) for (const v of ['no', 'false', 0]) assert.throws(() => validate({ ...doc, [k]: v }, 'example.com'), new RegExp(`${k} is true or false`));
   assert.strictEqual(validate({ ...doc, live: false }, 'example.com').live, false);
 });
+
+test('a single-page app: a cache rule is for files that exist, and the page sent in place of one is not kept', () => {
+  const c = caddyConfig(validate({ ...base, live: true, spa: true }, 'example.com'));
+  assert.match(c, /@cache0 \{\n\t\tpath \/assets\/\*\n\t\tfile \{path\}\n\t\}/);
+  assert.match(c, /@cache1 \{\n\t\tpath \*\.css\n\t\tfile \{path\}\n\t\tnot path \/assets\/\*\n\t\}/);
+  assert.match(c, /\t@fallback \{\n\t\tpath \/assets\/\* \*\.css\n\t\tnot file \{path\}\n\t\}\n\theader @fallback Cache-Control "no-cache"\n/);
+  const apps = [{ path: '/demo', app: 'tallykeeper' }];
+  assert.match(caddyConfig(validate({ ...base, spa: true, apps }, 'example.com')), /\t\tnot file \{path\}\n\t\tnot path \/demo \/demo\/\*\n/);
+  // Nothing to keep apart without such a rule, and other sites answer 404.
+  assert.doesNotMatch(caddyConfig(validate({ ...base, spa: true, cache: [{ default: true, value: 'no-cache' }] }, 'example.com')), /fallback|file \{path\}/);
+  assert.doesNotMatch(caddyConfig(validate(base, 'example.com')), /fallback|file \{path\}/);
+});
+
+test('a name twice in one site is refused', () => {
+  assert.throws(() => validate({ ...base, aliases: ['example.com'] }, 'example.com'), /example\.com is there twice/);
+  assert.throws(() => validate({ ...base, aliases: ['www.example.com', 'www.example.com'] }, 'example.com'), /www\.example\.com is there twice/);
+});
