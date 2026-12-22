@@ -17,7 +17,8 @@
 # release folders, so a symlink there still could: `hostctl health` looks for symlinks.)
 #
 # Then it writes /etc/caddy/sites/<domain>.caddy, validates the whole config as the caddy user,
-# and reloads Caddy. If validation fails, the previous file is put back and Caddy is not touched.
+# and reloads Caddy. If validation fails, the previous file is put back and Caddy is not touched. If
+# Caddy refuses the reload (it then keeps running its old config), the previous file is put back too.
 set -euo pipefail
 
 SITES=/etc/caddy/sites
@@ -79,6 +80,7 @@ check() {
         elif [[ "$line" =~ ^@[a-z0-9]+\ (not\ )?path\ ${paths}$ ]]; then :
         elif [[ "$line" =~ ^${proxy_line}$ ]]; then :
         elif [ "$line" = "handle /_tk/* {" ]; then stack+=(analytics)
+        elif [ "$line" = "handle {" ]; then stack+=(files)
         elif [ "$line" = "header {" ]; then stack+=(header)
         elif [[ "$line" =~ ^@[a-z0-9]+\ \{$ ]]; then stack+=(matcher)
         elif [ "$line" = "handle_errors {" ]; then stack+=(errors)
@@ -95,6 +97,8 @@ check() {
         [[ "$line" =~ ^(not\ )?path\ ${paths}$ ]] || die "line $n: not allowed in a matcher: $line" ;;
       analytics)
         [[ "$line" = "log_skip" || "$line" =~ ^${proxy_line}$ ]] || die "line $n: not allowed in the /_tk/ handler: $line" ;;
+      files)
+        [[ "$line" == "try_files {path} /index.html" || "$line" == "file_server" ]] || die "line $n: not allowed in a handle block: $line" ;;
       errors)
         if [ "$line" = "header {" ]; then stack+=(header)
         elif [ "$line" = 'respond "" {err.status_code}' ]; then :
@@ -145,5 +149,9 @@ if ! out=$(runuser -u caddy -- env HOME=/var/lib/caddy caddy validate --adapter 
   die "the config did not validate; nothing changed"
 fi
 
-systemctl reload caddy
+if ! systemctl reload caddy; then
+  restore
+  systemctl reload caddy || true
+  die "Caddy did not take the new config (journalctl -u caddy); the previous one is back"
+fi
 echo "sitekeeper-caddy: $cmd $domain done, Caddy reloaded"

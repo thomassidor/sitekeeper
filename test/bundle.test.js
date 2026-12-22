@@ -94,16 +94,25 @@ const parsed = (text) => {
 };
 const canParse = hasBash && parsed('x=1\n') !== null;
 
-test('the helpers travel without comments, and bash reads the same program', { skip: !canParse && 'needs bash 5.1+' }, () => {
-  const sbin = path.join(SERVER, 'sbin');
-  for (const n of fs.readdirSync(sbin)) {
-    const original = fs.readFileSync(path.join(sbin, n));
-    const sent = bundle.forTransport(`sbin/${n}`, original);
+test('the scripts travel without comments, and bash reads the same program', { skip: !canParse && 'needs bash 5.1+' }, () => {
+  for (const n of ['bootstrap.sh', ...fs.readdirSync(path.join(SERVER, 'sbin')).map((f) => `sbin/${f}`)]) {
+    const original = fs.readFileSync(path.join(SERVER, n));
+    const sent = bundle.forTransport(n, original);
     assert.ok(sent.length < original.length, n);
     assert.ok(sent.toString().startsWith('#!/bin/bash\n'), n);
     assert.strictEqual(parsed(sent), parsed(original), n);
   }
-  assert.ok(bundle.forTransport('bootstrap.sh', Buffer.from('# kept\n')).equals(Buffer.from('# kept\n')));
+  // The files bootstrap.sh writes keep their first line, which says where to edit them.
+  const count = (b) => b.toString().split("\n# Written by sitekeeper's bootstrap.sh").length;
+  const original = fs.readFileSync(path.join(SERVER, 'bootstrap.sh'));
+  assert.ok(count(original) > 10);
+  assert.strictEqual(count(bundle.forTransport('bootstrap.sh', original)), count(original));
+});
+
+test('a comment line goes, a # line in a here-document stays', () => {
+  const sent = (t) => bundle.forTransport('bootstrap.sh', Buffer.from(t)).toString();
+  assert.strictEqual(sent('#!/bin/bash\n# gone\ncat > f <<\'EOF\'\n# kept\nEOF\n  # gone\necho a\n'), '#!/bin/bash\ncat > f <<\'EOF\'\n# kept\nEOF\necho a\n');
+  assert.strictEqual(sent('cat <<EOF > f\n# kept\nEOF\nread -r a <<< "$b"\n# gone\n'), 'cat <<EOF > f\n# kept\nEOF\nread -r a <<< "$b"\n');
 });
 
 test('YAML files travel without comment lines, but only when they still mean the same', () => {
