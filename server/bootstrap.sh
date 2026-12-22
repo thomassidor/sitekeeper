@@ -535,9 +535,22 @@ ufw allow 443 >/dev/null
 ufw --force enable >/dev/null
 
 log "SSH: keys only, no root, only deploy and $ADMIN (and bootstrap with Duo), no X11 or agent forwarding"
+# put_sshd <file>: the settings on stdin become <file>, if sshd takes its whole config with them. If not, the
+# file that was there comes back (or none, if there was none) and the run stops before the reload: a config
+# sshd refuses would keep everyone out from its next start. (sshd reads only *.conf in the folder.)
+put_sshd() {
+  cat > "$1.new"
+  rm -f "$1.previous"
+  if [ -e "$1" ]; then cp -a "$1" "$1.previous"; fi
+  mv "$1.new" "$1"
+  if sshd -t; then rm -f "$1.previous"; return 0; fi
+  if [ -e "$1.previous" ]; then mv "$1.previous" "$1"; else rm -f "$1"; fi
+  sshd -t || die "sshd refuses its config, also without this run's change to $1, which is undone. sshd still runs with the settings it had, but may not start again: stay logged in, and mend what it names above before the server reboots"
+  die "sshd refused the new $1; what was there before is back, and sshd was not touched"
+}
 # 01- so these win over anything later in sshd_config.d and over sshd_config's own lines after
 # its Include (the first value sshd reads is used).
-cat > /etc/ssh/sshd_config.d/01-sitekeeper.conf.new <<EOF
+put_sshd /etc/ssh/sshd_config.d/01-sitekeeper.conf <<EOF
 # Written by sitekeeper's bootstrap.sh; edit it there.
 PermitRootLogin no
 PasswordAuthentication no
@@ -546,8 +559,6 @@ AllowUsers deploy $ADMIN$SSH_USERS_EXTRA
 X11Forwarding no
 AllowAgentForwarding no
 EOF
-mv /etc/ssh/sshd_config.d/01-sitekeeper.conf.new /etc/ssh/sshd_config.d/01-sitekeeper.conf
-sshd -t || die "sshd config did not validate"
 systemctl try-reload-or-restart ssh
 
 log "What tonight's unattended upgrade would take (dry run, changes nothing)"
