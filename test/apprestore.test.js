@@ -1,5 +1,5 @@
 'use strict';
-// server/sbin/sitekeeper-app deploy, rollback, restore and backup, run against temporary folders: a copy of the helper
+// server/sbin/sitekeeper-app deploy (and the images it removes), rollback, restore and backup, run against temporary folders: a copy of the helper
 // with APPS and DATA pointed there, and a stand-in docker on PATH that records what it was asked.
 // Needs root (chown to the app's uid, setpriv) and sqlite3, so it is skipped elsewhere.
 const test = require('node:test');
@@ -32,6 +32,8 @@ function setup({ running = false, appYaml = '', compose = 'env_file: [secrets.en
     .replace(/^APPS=.*$/m, `APPS=${apps}`).replace(/^DATA=.*$/m, `DATA=${data}`).replace(/^HEALTH_WAIT=.*$/m, 'HEALTH_WAIT=4');
   fs.writeFileSync(path.join(bin, 'sitekeeper-app'), helper, { mode: 0o755 });
   // compose ps -q gives an id while "running" exists; stop removes it, up makes it; inspect says healthy.
+  // Images are lines "<repository> <tag>" in the file images: pull adds one, image rm takes one away,
+  // unless it's in the file in-use.
   fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash
 echo "$*" >> "${root}/docker.log"
 case "$*" in
@@ -40,7 +42,13 @@ case "$*" in
   *" up -d"*) [ ! -e "${root}/up-fails" ] || { echo "no space left on device" >&2; exit 1; }; touch "${root}/running" ;;
   "inspect -f {{.State.Running}}"*) [ -e "${root}/running" ] && echo true || echo false ;;
   inspect*) if grep -qx "TAG=$(cat "${root}/bad" 2>/dev/null)" "${apps}/demo/.env"; then echo unhealthy; else echo healthy; fi ;;
-  *" pull"*) ;;
+  *" config --images") [ ! -e "${root}/config-fails" ] || exit 1; sed 's/^TAG=/example.test\\/demo:/' "${apps}/demo/.env" ;;
+  *" pull"*) sed 's/^TAG=/example.test\\/demo /' "${apps}/demo/.env.try" >> "${root}/images" ;;
+  "image ls --format {{.Tag}} "*) awk -v r="\${*: -1}" '$1 == r { print $2 }' "${root}/images" | sort -u ;;
+  "image rm "*)
+    ref="\${*: -1}"
+    if grep -qxF "$ref" "${root}/in-use" 2>/dev/null; then echo "conflict: a container is using it" >&2; exit 1; fi
+    grep -vxF "\${ref%:*} \${ref##*:}" "${root}/images" > "${root}/images.new"; mv "${root}/images.new" "${root}/images" ;;
 esac
 exit 0
 `, { mode: 0o755 });
@@ -177,6 +185,77 @@ test('deploy: the old container still running is not the new one being healthy',
     assert.doesNotMatch(String(r.stdout), /running 2\.0\.0/);
     assert.match(String(r.stderr), /could not start demo:2\.0\.0/);
     assert.deepStrictEqual(tags(s), ['TAG=1.0.0', null]);
+  } finally { s.done(); }
+});
+
+// The images left on the server, as "<repository>:<tag>".
+const images = (s) => [...new Set(fs.readFileSync(path.join(s.root, 'images'), 'utf8').trim().split('\n').map((l) => l.replace(' ', ':')))].sort();
+const DEMO = 'services:\n  demo:\n    image: example.test/demo:${TAG}\n';
+
+test('deploy removes the app\'s old images, but not the one rollback goes back to, nor another app\'s', { skip: why }, () => {
+  const s = setup({ running: true, compose: DEMO });
+  try {
+    fs.writeFileSync(path.join(s.root, 'images'), 'example.test/demo 0.8.0\nexample.test/demo 0.9.0\nexample.test/demo 1.0.0\nexample.test/demo <none>\nexample.test/demo-b 0.9.0\nexample.test/other 0.9.0\n');
+    const others = ['example.test/demo-b:0.9.0', 'example.test/demo:<none>', 'example.test/other:0.9.0'];
+    const r = s.run(['deploy', 'demo', '2.0.0']);
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    assert.match(String(r.stdout), /running 2\.0\.0 \(healthy\)\n.*removed old images: 0\.8\.0 0\.9\.0\n/);
+    assert.deepStrictEqual(images(s), [...others, 'example.test/demo:1.0.0', 'example.test/demo:2.0.0'].sort());
+    assert.doesNotMatch(s.log(), /image rm .*(-f|--force)|prune/);
+    // The same tag again keeps the way back too.
+    assert.strictEqual(s.run(['deploy', 'demo', '2.0.0']).status, 0);
+    assert.strictEqual(s.run(['rollback', 'demo']).status, 0);
+    assert.deepStrictEqual(tags(s), ['TAG=1.0.0', 'TAG=2.0.0']);
+    // After a rollback the one left behind is the way back, and the next deploy takes it.
+    assert.deepStrictEqual(images(s), [...others, 'example.test/demo:1.0.0', 'example.test/demo:2.0.0'].sort());
+    assert.strictEqual(s.run(['deploy', 'demo', '3.0.0']).status, 0);
+    assert.deepStrictEqual(images(s), [...others, 'example.test/demo:1.0.0', 'example.test/demo:3.0.0'].sort());
+  } finally { s.done(); }
+});
+
+test('a failed deploy removes no image; the next healthy one takes the failed one', { skip: why }, () => {
+  const s = setup({ running: true, compose: DEMO });
+  try {
+    fs.writeFileSync(path.join(s.apps, '.env.previous'), 'TAG=0.9.0\n');
+    fs.writeFileSync(path.join(s.root, 'images'), 'example.test/demo 0.8.0\nexample.test/demo 0.9.0\nexample.test/demo 1.0.0\n');
+    fs.writeFileSync(path.join(s.root, 'bad'), '2.0.0');
+    const r = s.run(['deploy', 'demo', '2.0.0']);
+    assert.notStrictEqual(r.status, 0);
+    assert.match(String(r.stderr), /back on 1\.0\.0/);
+    assert.doesNotMatch(s.log(), /image rm/);
+    assert.deepStrictEqual(images(s), ['0.8.0', '0.9.0', '1.0.0', '2.0.0'].map((t) => `example.test/demo:${t}`));
+    assert.strictEqual(s.run(['deploy', 'demo', '2.0.1']).status, 0);
+    assert.deepStrictEqual(images(s), ['1.0.0', '2.0.1'].map((t) => `example.test/demo:${t}`));
+  } finally { s.done(); }
+});
+
+test('an app that runs from the same image repository keeps its tags', { skip: why }, () => {
+  const s = setup({ running: true, compose: DEMO });
+  try {
+    const twin = path.join(s.root, 'etc', 'twin');
+    fs.mkdirSync(twin);
+    fs.writeFileSync(path.join(twin, 'compose.yaml'), DEMO.replace('  demo:', '  twin:'));
+    fs.writeFileSync(path.join(twin, '.env'), 'TAG=0.8.0\n');
+    fs.writeFileSync(path.join(twin, '.env.previous'), 'TAG=0.7.0\n');
+    fs.writeFileSync(path.join(s.root, 'images'), ['0.6.0', '0.7.0', '0.8.0', '0.9.0', '1.0.0'].map((t) => `example.test/demo ${t}\n`).join(''));
+    assert.strictEqual(s.run(['deploy', 'demo', '2.0.0']).status, 0);
+    assert.deepStrictEqual(images(s), ['0.7.0', '0.8.0', '1.0.0', '2.0.0'].map((t) => `example.test/demo:${t}`));
+  } finally { s.done(); }
+});
+
+test('a cleanup that fails is said, and the deploy still counts', { skip: why }, () => {
+  const s = setup({ running: true, compose: DEMO });
+  try {
+    fs.writeFileSync(path.join(s.root, 'images'), 'example.test/demo 0.8.0\nexample.test/demo 0.9.0\nexample.test/demo 1.0.0\n');
+    fs.writeFileSync(path.join(s.root, 'in-use'), 'example.test/demo:0.8.0\n');
+    const r = s.run(['deploy', 'demo', '2.0.0']);
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    assert.match(String(r.stdout), /could not remove the old image 0\.8\.0\n.*removed old images: 0\.9\.0\n/);
+    fs.writeFileSync(path.join(s.root, 'config-fails'), '');
+    const q = s.run(['deploy', 'demo', '3.0.0']);
+    assert.strictEqual(q.status, 0, String(q.stderr));
+    assert.match(String(q.stdout), /could not list its old images/);
+    assert.deepStrictEqual(images(s), ['0.8.0', '1.0.0', '2.0.0', '3.0.0'].map((t) => `example.test/demo:${t}`));
   } finally { s.done(); }
 });
 

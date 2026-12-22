@@ -2,7 +2,8 @@
 # sitekeeper-app: the only way deploy touches Docker (through sudo). Installed by bootstrap.sh.
 #
 #   sitekeeper-app deploy <app> <tag>       pull the image at <tag>, start it, wait until
-#                                           Docker calls it healthy; if it isn't, go back to the old tag
+#                                           Docker calls it healthy; if it isn't, go back to the old tag.
+#                                           Once healthy, the app's images it no longer needs are removed
 #   sitekeeper-app rollback <app>           go back to the tag before the current one
 #   sitekeeper-app secret <app> <KEY>       set KEY in the app's secrets.env (value on stdin, one line)
 #   sitekeeper-app status <app>             tag, container state and health
@@ -84,6 +85,29 @@ start() {
   done
   echo "sitekeeper-app: $app:$tag is $state" >&2
   return 1
+}
+
+# After a healthy deploy of tag $1: removes the images in the app's repository, except that tag and the
+# ones in .env and .env.previous (what runs, and what rollback goes back to). An app that shares the
+# repository keeps its own two as well. By tag and never forced, so Docker refuses to remove one a
+# container still uses. Its messages go to stdout: hostctl shows stderr only when a command fails, and
+# a failed cleanup doesn't make the deploy a failure.
+remove_old_images() {
+  local tag=$1 image repo keep tags f t gone=
+  image=$(compose config --images) && repo=${image%":$tag"} && [ -n "$repo" ] && [ "$repo" != "$image" ] \
+    && tags=$(docker image ls --format '{{.Tag}}' "$repo") \
+    || { echo "sitekeeper-app: $app: could not list its old images, so none were removed"; return 0; }
+  keep=$tag$'\n'$(tag_before)
+  for f in "$APPS"/*/compose.yaml; do
+    grep -qF "$repo:" "$f" || continue
+    keep+=$'\n'$(cat "${f%/*}/.env" "${f%/*}/.env.previous" 2>/dev/null | sed -n 's/^TAG=//p')
+  done
+  for t in $tags; do
+    if [ "$t" = '<none>' ] || grep -qxF -e "$t" <<< "$keep"; then continue; fi
+    if docker image rm "$repo:$t" > /dev/null; then gone+=" $t"
+    else echo "sitekeeper-app: $app: could not remove the old image $t"; fi
+  done
+  [ -z "$gone" ] || echo "sitekeeper-app: $app: removed old images:$gone"
 }
 
 app_db() { sed -n 's/^sqlite: *\([A-Za-z0-9_.-]*\.db\).*/\1/p' "$APPS/$1/app.yaml"; }
@@ -192,6 +216,7 @@ case "$cmd" in
     if start "$tag"; then
       [ -n "$old" ] && [ "$old" != "$tag" ] && printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
       echo "sitekeeper-app: $app is running $tag (healthy)"
+      remove_old_images "$tag" || true
     else
       compose logs --tail 30 >&2 || true
       if [ -n "$old" ] && [ "$old" != "$tag" ]; then
