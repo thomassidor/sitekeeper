@@ -38,7 +38,7 @@ test('live config: bare address, no internal TLS, first cache rule wins', () => 
   // Plain HTTP for every name goes straight to the https apex, without Caddy's own redirect.
   assert.match(c, /^http:\/\/example\.com, http:\/\/www\.example\.com \{\n\tlog \{[^]*?\n\t\}\n\theader -Server\n\tredir https:\/\/example\.com\{uri\} permanent\n\}/m);
   // Error responses (404) get the same headers, with an empty body.
-  assert.match(c, /\thandle_errors \{\n\t\theader \{\n\t\t\tX-Content-Type-Options "nosniff"\n\t\t\t-Server\n\t\t\}\n\t\trespond "" \{err\.status_code\}\n\t\}/);
+  assert.match(c, /\thandle_errors \{\n\t\theader \{\n\t\t\tX-Content-Type-Options "nosniff"\n\t\t\tCache-Control "no-store"\n\t\t\t-Server\n\t\t\}\n\t\trespond "" \{err\.status_code\}\n\t\}/);
 });
 
 test('redirect site: one block for the domain and its aliases, path kept', () => {
@@ -124,4 +124,10 @@ test('a status site serves only /srv/status, unlogged and uncached, and has noth
   for (const k of ['aliases', 'cache', 'redirects', 'analytics', 'app', 'spa']) {
     assert.throws(() => validate({ ...doc, [k]: k === 'aliases' ? ['www.status.example.com'] : true }, 'status.example.com'), /a status site has no/);
   }
+});
+
+test('live and spa are true or false: YAML reads "no" as a word, not as false', () => {
+  const doc = { domain: 'example.com', type: 'static' };
+  for (const k of ['live', 'spa']) for (const v of ['no', 'false', 0]) assert.throws(() => validate({ ...doc, [k]: v }, 'example.com'), new RegExp(`${k} is true or false`));
+  assert.strictEqual(validate({ ...doc, live: false }, 'example.com').live, false);
 });
