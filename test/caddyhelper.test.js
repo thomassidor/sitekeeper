@@ -5,6 +5,8 @@
 process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..', 'examples');
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { validate, caddyConfig, listSites, loadSite } = require('../lib/sites');
@@ -28,6 +30,7 @@ test('every site hostctl knows passes, live and in preview', { skip: !hasBash &&
   assert.strictEqual(check('example.com', caddyConfig(moved)).status, 0);
   const tracked = validate({ domain: 'example.com', type: 'static', live: true, analytics: true }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(tracked)).status, 0);
+  assert.strictEqual(check('example.com', caddyConfig({ ...tracked, spa: true })).status, 0);
   for (const live of [true, false]) {
     const appSite = validate({ domain: 'stats.example.com', type: 'app', app: 'tallykeeper', live, headers: { 'X-A': 'b' } }, 'stats.example.com');
     assert.strictEqual(check('stats.example.com', caddyConfig(appSite)).status, 0);
@@ -55,6 +58,8 @@ test('configs that reach beyond the site are refused', { skip: !hasBash && 'no b
     'example.com {\n\thandle /_tk/* {\n\t\troot * /var/lib/caddy\n\t\tfile_server\n\t}\n}\n',
     'example.com {\n\thandle /* {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n}\n',
     'example.com {\n\thandle /_tk/* {\n\t\treverse_proxy 127.0.0.1:4380 {\n\t\t\theader_up Host x\n\t\t}\n\t}\n}\n',
+    'example.com {\n\thandle {\n\t\troot * /var/lib/caddy\n\t}\n}\n',
+    'example.com {\n\thandle {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n}\n',
     // Moved paths: only to https://<domain>{uri}, nothing else from the request.
     'example.com {\n\tredir @a http://evil.com{uri} permanent\n}\n',
     'example.com {\n\tredir @a https://evil.com/{path} permanent\n}\n',
@@ -99,4 +104,21 @@ test('hostctl refuses header and cache values the helper would refuse', () => {
     assert.throws(() => validate(site({ cache: [{ default: true, value: v }] }), 'example.com'), /not allowed/, `cache ${JSON.stringify(v)}`);
   }
   assert.doesNotThrow(() => validate(site({ headers: { 'X-A': 'max-age=31536000; includeSubDomains' } }), 'example.com'));
+});
+
+test('a config Caddy won\'t load is taken back out', { skip: (!hasBash || process.platform !== 'linux' || process.getuid() !== 0) && 'needs root' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-caddy-'));
+  try {
+    const sh = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    sh('helper', fs.readFileSync(HELPER, 'utf8').replace(/^SITES=.*$/m, `SITES=${dir}`));
+    sh('runuser', 'exit 0'); // caddy validate: fine
+    sh('systemctl', `echo "$*" >> ${dir}/log; grep -q new ${dir}/example.com.caddy 2>/dev/null && exit 1; exit 0`); // the reload isn't
+    const run = (text) => spawnSync('bash', [path.join(dir, 'helper'), 'install', 'example.com'], { input: `# ${text}\nexample.com {\n\tfile_server\n}\n`, encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}` } });
+    assert.strictEqual(run('old').status, 0);
+    const r = run('new');
+    assert.notStrictEqual(r.status, 0);
+    assert.match(r.stderr, /previous one is back/);
+    assert.match(fs.readFileSync(path.join(dir, 'example.com.caddy'), 'utf8'), /^# old/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'log'), 'utf8'), 'reload caddy\n'.repeat(3)); // the last one with the old config
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

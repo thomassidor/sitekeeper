@@ -99,6 +99,10 @@ test('analytics: /_tk/* to tallykeeper, unlogged, before file_server; refused wi
   assert.throws(() => validate(csp("default-src 'self'; script-src 'none'"), 'example.com'), /script-src 'self'/);
   assert.throws(() => validate(csp("default-src 'self'; connect-src 'none'"), 'example.com'), /connect-src 'self'/);
   validate(csp("default-src 'self'; script-src 'self'; connect-src 'self'"), 'example.com');
+  // Caddy sorts try_files before handle: at site level it would send /_tk/ to /index.html.
+  const spa = caddyConfig(validate({ ...base, live: true, spa: true, analytics: true }, 'example.com'));
+  assert.match(spa, /\n\thandle \{\n\t\ttry_files \{path\} \/index\.html\n\t\tfile_server\n\t\}\n/);
+  assert.doesNotMatch(spa, /^\ttry_files/m);
   assert.throws(() => validate({ ...base, analytics: 'yes' }, 'example.com'), /true or false/);
 });
 
