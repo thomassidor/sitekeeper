@@ -36,11 +36,12 @@ p ntp "$(timedatectl show -p NTPSynchronized --value)"
 p upgraded "$(stat -c %Y /var/lib/apt/periodic/upgrade-stamp 2>/dev/null)"
 p pending "$(/usr/lib/update-notifier/apt-check 2>&1 | grep -E '^[0-9]+;[0-9]+$')"
 [ -e /var/run/reboot-required ] && p reboot "$(stat -c %Y /var/run/reboot-required)"
-# A symlink in a release could make Caddy serve files from outside it. hostctl never uploads one.
+# A symlink in a release could make Caddy serve files from outside it. sitekeeper-site refuses one, and
+# deploy can't add one afterwards; this looks all the same.
 # (find on /srv/sites itself, so a server without a static site yet is read too, as none.)
 links=$(find /srv/sites -mindepth 2 \( -path '/srv/sites/*/releases' -o -path '/srv/sites/*/releases/*' \) -type l 2>/dev/null) && found=read || found=
 p links "$found$(printf '%s' "$links" | grep -c .)"
-# current is a symlink deploy may change (Caddy serves it): it must name one of the site's own releases,
+# current is the symlink Caddy serves (only sitekeeper-site changes it): it must name one of the site's own releases,
 # in a plain site folder. Pointed elsewhere, at /var/lib/caddy say, Caddy would serve its own keys.
 odd=0
 for d in /srv/sites/*; do
@@ -52,6 +53,8 @@ for d in /srv/sites/*; do
      || [ -L "$d/$t" ] || [ ! -d "$d/$t" ]; then odd=$((odd + 1)); fi
 done
 p current "read$odd"
+# The apps installed here, for hostctl health to compare with server/apps.
+apps=$(ls -1 /etc/sitekeeper/apps 2>/dev/null) && p installed "$(echo read $apps)"
 # When each app's database was last backed up. The folders are root's, so deploy asks through its sudo.
 helper=/usr/local/sbin/sitekeeper-app
 # (/dev/null: over ssh, stdin is this script.)

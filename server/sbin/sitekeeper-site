@@ -1,0 +1,88 @@
+#!/bin/bash
+# sitekeeper-site: the only way deploy puts a static site's files where Caddy serves them (through sudo).
+# Installed by bootstrap.sh.
+#
+#   sitekeeper-site publish <domain> <release> < manifest.json
+#                                         check the upload in /srv/uploads/<domain>/<release>, make it a
+#                                         release in /srv/sites/<domain>/releases and switch current to it
+#   sitekeeper-site switch <domain> <release>      check a release that is there, and switch current to it
+#   sitekeeper-site prune <domain> <release>...    delete these releases (never the current one)
+#   sitekeeper-site purge <domain>                 delete /srv/sites/<domain>, once no Caddy config serves it
+#
+# Caddy follows symlinks, and can read its own private keys. deploy owns /srv/uploads, where a release is
+# put together, but every folder under /srv/sites is root's: whoever holds deploy's key can't put a link
+# in a release, or point current elsewhere, before it goes live or after.
+#
+# publish hardlinks the files into folders root makes, and checks that copy, not the upload: deploy can't
+# change what is in those folders any more, so what was checked is what is served. The files must be deploy's
+# own: if deploy swaps a folder for a symlink while cp reads it, cp may link files of someone else (Caddy's
+# keys, say), and those are refused here. What deploy can still change is the text inside its own files.
+set -euo pipefail
+umask 022
+
+SITES=/srv/sites
+UPLOADS=/srv/uploads
+# On the same disk as both (for the hardlinks), in a folder that is root's.
+STAGE=/srv
+CADDY=/etc/caddy/sites
+OWNER=deploy
+
+die() { echo "sitekeeper-site: $*" >&2; exit 1; }
+
+cmd=${1:-} domain=${2:-} release=${3:-}
+[[ "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "not a domain: '$domain'"
+site="$SITES/$domain"
+is_release() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$ ]] || die "not a release: '$1'"; }
+
+# Nothing but root's folders and deploy's plain files.
+check() {
+  local odd
+  odd=$(find "$1" ! \( -type d -user root -o -type f -user "$OWNER" \) -printf '/%P\n') || die "could not check the release"
+  [ -z "$odd" ] || die "release $release is refused: it may hold only plain files that are $OWNER's, no links: $(head -n 5 <<< "$odd" | LC_ALL=C tr -c '[:print:]' ' ')"
+}
+
+switch_to() {
+  ln -sfn "releases/$release" "$site/current.new"
+  mv -T "$site/current.new" "$site/current"
+}
+
+case "$cmd" in
+  publish)
+    [ $# -eq 3 ] || die "usage: sitekeeper-site publish <domain> <release> < manifest"
+    is_release "$release"
+    [ ! -e "$site/releases/$release" ] || die "release $release exists already"
+    stage=$(mktemp -d "$STAGE/.sitekeeper-site-XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    head -c 16777216 > "$stage/manifest"
+    [ -s "$stage/manifest" ] || die "no manifest on stdin"
+    cp -RPl -- "$UPLOADS/$domain/$release" "$stage/files" || die "could not take over the upload of $release"
+    find "$stage/files" -type d -exec chmod 755 {} +
+    check "$stage/files"
+    mkdir -p "$site/releases"
+    # The manifest last: a release without one counts as an upload that never finished.
+    mv -T "$stage/files" "$site/releases/$release"
+    mv -T "$stage/manifest" "$site/releases/$release.manifest.json"
+    switch_to ;;
+  switch)
+    [ $# -eq 3 ] || die "usage: sitekeeper-site switch <domain> <release>"
+    is_release "$release"
+    [ -d "$site/releases/$release" ] || die "no release $release"
+    check "$site/releases/$release"
+    switch_to ;;
+  prune)
+    shift 2
+    now=$(readlink "$site/current" || true)
+    for r in "$@"; do
+      is_release "$r"
+      [ "$now" != "releases/$r" ] || die "$r is the current release"
+      rm -rf -- "$site/releases/$r" "$site/releases/$r.manifest.json"
+    done ;;
+  purge)
+    [ $# -eq 2 ] || die "usage: sitekeeper-site purge <domain>"
+    [ ! -e "$CADDY/$domain.caddy" ] || die "$domain still has a Caddy config; nothing deleted"
+    if [ ! -d "$site" ]; then echo "no $site; nothing to delete"; exit 0; fi
+    du -sh -- "$site"
+    rm -rf -- "$site"
+    echo "deleted $site" ;;
+  *) die "usage: sitekeeper-site publish|switch <domain> <release> | prune <domain> <release>... | purge <domain>" ;;
+esac

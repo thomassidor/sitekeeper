@@ -16,6 +16,13 @@
 #                                           backups by its file name) in place of the app's own: stops
 #                                           the app, checks the file, moves the old database aside into
 #                                           backups/, and starts the app again if it was running
+#   sitekeeper-app remove <app> [delete-data]
+#                                           take an app off the server that is no longer in server/apps:
+#                                           stop it, back its database up a last time, and delete its
+#                                           container, images, configuration and secrets. Its data and
+#                                           backups stay, unless delete-data says to delete them too
+#                                           (also later, once the app itself is gone)
+#   sitekeeper-app remove-plan <app> [delete-data]   what remove would do; changes nothing
 #   sitekeeper-app login <registry> <user>  log Docker in to a registry, for private images (token on
 #                                           stdin, one line; kept in root's Docker config, mode 600)
 #
@@ -27,6 +34,10 @@ set -euo pipefail
 
 APPS=/etc/sitekeeper/apps
 DATA=/srv/apps
+# The apps server/apps had at the last bootstrap run: remove refuses these, so deploy's key alone can't
+# take away an app that is in use, or its data.
+LISTED=/etc/sitekeeper/apps.list
+CADDY=/etc/caddy/sites
 KEEP_BACKUPS=14
 RESTORE_MAX=$((32 * 1024 * 1024 * 1024))
 HEALTH_WAIT=120
@@ -60,7 +71,7 @@ if [ "$cmd" = backup ] && [ "$app" = --all ]; then :
 elif [ "$cmd" = backup-ages ] && [ $# -eq 1 ]; then :
 else
   [[ "$app" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "not an app name: '$app'"
-  [ -f "$APPS/$app/compose.yaml" ] || die "no app $app (bootstrap installs apps from server/apps/)"
+  [ -f "$APPS/$app/compose.yaml" ] || [[ "$cmd" = remove* && ( -d "$APPS/$app" || -d "$DATA/$app" ) ]] || die "no app $app (bootstrap installs apps from server/apps/)"
 fi
 dir="$APPS/$app"
 
@@ -68,6 +79,7 @@ compose() { docker compose --project-name "$app" --project-directory "$dir" -f "
 tag_now() { sed -n 's/^TAG=//p' "$dir/.env" 2>/dev/null || true; }
 tag_before() { sed -n 's/^TAG=//p' "$dir/.env.previous" 2>/dev/null || true; }
 container() { { compose ps -q "$app" 2>/dev/null || true; } | head -n 1; }
+running() { local id; id=$(container); [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" = true ]; }
 
 # Starts the given tag and waits for Docker's health check (the image's HEALTHCHECK).
 start() {
@@ -90,23 +102,33 @@ start() {
   return 1
 }
 
-# After a healthy deploy of tag $1: removes the images in the app's repository, except that tag and the
-# ones in .env and .env.previous (what runs, and what rollback goes back to). An app that shares the
-# repository keeps its own two as well. By tag and never forced, so Docker refuses to remove one a
-# container still uses. Its messages go to stdout: hostctl shows stderr only when a command fails, and
-# a failed cleanup doesn't make the deploy a failure.
-remove_old_images() {
-  local tag=$1 image repo keep tags f t gone=
+# Sets repo, the repository of the app's image at tag $1, and old, the tags there that nothing needs: all
+# but that tag and the ones in .env and .env.previous (what runs, and what rollback goes back to). An app
+# that shares the repository keeps its own two as well. With $2 = all, for an app that goes, only other
+# apps' tags are needed.
+unused_images() {
+  local tag=$1 image keep= tags f t
   image=$(compose config --images) && repo=${image%":$tag"} && [ -n "$repo" ] && [ "$repo" != "$image" ] \
     && tags=$(docker image ls --format '{{.Tag}}' "$repo") \
-    || { echo "sitekeeper-app: $app: could not list its old images, so none were removed"; return 0; }
-  keep=$tag$'\n'$(tag_before)
+    || { echo "sitekeeper-app: $app: could not list its old images, so none are removed"; return 1; }
+  [ "${2:-}" = all ] || keep=$tag$'\n'$(tag_before)
   for f in "$APPS"/*/compose.yaml; do
     grep -qF "$repo:" "$f" || continue
+    [ "${2:-}" != all ] || [ "$f" != "$dir/compose.yaml" ] || continue
     keep+=$'\n'$(cat "${f%/*}/.env" "${f%/*}/.env.previous" 2>/dev/null | sed -n 's/^TAG=//p')
   done
+  old=
   for t in $tags; do
-    if [ "$t" = '<none>' ] || grep -qxF -e "$t" <<< "$keep"; then continue; fi
+    if [ "$t" != '<none>' ] && ! grep -qxF -e "$t" <<< "$keep"; then old+=" $t"; fi
+  done
+}
+
+# Removes what unused_images found. By tag and never forced, so Docker refuses to remove one a container
+# still uses. Its messages go to stdout: hostctl shows stderr only when a command fails, and a failed
+# cleanup doesn't make the deploy a failure.
+remove_images() {
+  local t gone=
+  for t in $old; do
     if docker image rm "$repo:$t" > /dev/null; then gone+=" $t"
     else echo "sitekeeper-app: $app: could not remove the old image $t"; fi
   done
@@ -176,7 +198,7 @@ backup_ages() {
 # -wal and -shm, is moved into the root-only backups folder, never deleted; only the newest such copy
 # is kept there.
 restore() {
-  local db uid size id was=no aside from
+  local db uid size was=no aside from
   db=$(app_db "$app")
   uid=$(app_uid "$app")
   [ -n "$db" ] || die "$app has no sqlite: database in app.yaml"
@@ -201,10 +223,7 @@ restore() {
   chown -R "$uid:$uid" "$stage"; chmod 600 "$stage/$db"
   [ "$(as_app sqlite3 -init /dev/null "$stage/$db" 'PRAGMA integrity_check;')" = ok ] || die "the database fails integrity_check; nothing changed"
   rm -f "$stage/$db-wal" "$stage/$db-shm"
-  id=$(container)
-  if [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" = true ]; then
-    was=yes; compose stop >&2
-  fi
+  if running; then was=yes; compose stop >&2; fi
   if [ -e "$DATA/$app/data/$db" ]; then
     install -d -m 700 -o root -g root "$DATA/$app/backups"
     aside="$DATA/$app/backups/before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -226,6 +245,56 @@ restore() {
   fi
 }
 
+# What remove does, one step per line, for hostctl to show first.
+remove_plan() {
+  local port f repo old
+  echo "Removing $app from the server:"
+  if [ -f "$dir/compose.yaml" ]; then
+    echo "  - stops it and deletes its container ($(running && echo "running $(tag_now)" || echo "not running"))"
+    if [ -n "$1" ]; then echo "  - takes no last backup, since its data is deleted too"
+    elif [ -z "$(app_db "$app")" ]; then echo "  - takes no last backup: app.yaml names no sqlite database"
+    elif [ ! -f "$DATA/$app/data/$(app_db "$app")" ]; then echo "  - takes no last backup: it has no database yet"
+    else echo "  - backs up its database a last time, to $DATA/$app/backups"; fi
+    if unused_images "$TAG" all; then echo "  - deletes its images:${old:- none}"; fi
+    echo "  - deletes its configuration and secrets, $dir (secrets set: $(sed -n 's/=.*//p' "$dir/secrets.env" 2>/dev/null | tr '\n' ' '))"
+  else echo "  - the app itself is gone already"; fi
+  if [ -d "$DATA/$app" ]; then
+    f="$DATA/$app: $(du -sh "$DATA/$app/data" 2>/dev/null | cut -f1) of data and $(ls -1 "$DATA/$app/backups" 2>/dev/null | grep -c '\.db$' || true) backup(s)"
+    if [ -n "$1" ]; then echo "  - DELETES $f. Nothing of it is kept on the server"; else echo "  - keeps $f"; fi
+  fi
+  port=$(sed -n 's/^port: *\([0-9]*\).*/\1/p' "$dir/app.yaml" 2>/dev/null || true)
+  if [ -n "$port" ]; then
+    for f in $(grep -lE "127\.0\.0\.1:$port\$" "$CADDY"/*.caddy 2>/dev/null); do
+      echo "  ! $(basename "$f" .caddy) still sends visitors to it: change or remove that site first"
+    done
+  fi
+}
+
+remove() {
+  local repo old was=no
+  if [ -f "$dir/compose.yaml" ]; then
+    # Stopped first, so the last backup has everything.
+    if running; then was=yes; fi
+    compose stop >&2 || die "could not stop $app; nothing was removed"
+    if [ -z "$1" ] && ! bash "$0" backup "$app"; then
+      [ "$was" = no ] || compose start >&2 || true
+      die "the last backup of $app failed, so nothing was removed"
+    fi
+    if ! unused_images "$TAG" all; then old=; fi
+    compose down --remove-orphans >&2 || die "could not delete $app's container; the rest of it is still there"
+    remove_images
+  fi
+  # Also what a removal that was cut short left of it.
+  if [ -d "$dir" ]; then
+    rm -rf -- "$dir"
+    echo "sitekeeper-app: $app is removed, with its configuration and secrets"
+  fi
+  if [ -n "$1" ]; then
+    rm -rf -- "${DATA:?}/$app"
+    echo "sitekeeper-app: $app: its data and backups are deleted ($DATA/$app)"
+  else echo "sitekeeper-app: $app: its data is kept in $DATA/$app/data, its backups in $DATA/$app/backups"; fi
+}
+
 case "$cmd" in
   deploy)
     tag=${3:-}
@@ -241,7 +310,7 @@ case "$cmd" in
     if start "$tag"; then
       [ -n "$old" ] && [ "$old" != "$tag" ] && printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
       echo "sitekeeper-app: $app is running $tag (healthy)"
-      remove_old_images "$tag" || true
+      if unused_images "$tag"; then remove_images; fi
     else
       compose logs --tail 30 >&2 || true
       if [ -n "$old" ] && [ "$old" != "$tag" ]; then
@@ -301,5 +370,12 @@ case "$cmd" in
     backup_ages ;;
   restore)
     restore "${3:-}" ;;
-  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup] | login <registry> <user>" ;;
+  remove|remove-plan)
+    [[ "${3:-}" =~ ^(delete-data)?$ ]] || die "usage: sitekeeper-app $cmd <app> [delete-data]"
+    [ -f "$LISTED" ] || die "no $LISTED (bootstrap.sh makes it)"
+    if grep -qxF -e "$app" "$LISTED"; then die "server/apps had $app at the last bootstrap run: take it out there, run bootstrap, then remove it"; fi
+    # Compose needs a tag to read the file, also for an app that was never deployed.
+    TAG=$(tag_now); export TAG=${TAG:-none}
+    if [ "$cmd" = remove ]; then remove "${3:-}"; else remove_plan "${3:-}"; fi ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup] | remove|remove-plan <app> [delete-data] | login <registry> <user>" ;;
 esac
