@@ -32,6 +32,11 @@ test('every app in the repo has the allowed shape', () => {
   assert.strictEqual(checkCompose(good(), app), true);
 });
 
+test('app secret refuses a name app.yaml does not list, before it asks for the value or the server', async () => {
+  assert.deepStrictEqual(loadApp('tallykeeper').secrets, ['TK_ADMIN_PASSWORD_HASH']);
+  await assert.rejects(require('../lib/commands/app')(['secret', 'tallykeeper', 'NODE_OPTIONS'], {}), /NODE_OPTIONS is not a secret tallykeeper allows: .*run bootstrap/);
+});
+
 test('command: a list of plain words, run instead of the image\'s own', () => {
   const d = good();
   d.services.demo.command = ['node', 'bin/demo.mjs', '--base', '/demo'];

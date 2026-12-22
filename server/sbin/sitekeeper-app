@@ -5,7 +5,8 @@
 #                                           Docker calls it healthy; if it isn't, go back to the old tag.
 #                                           Once healthy, the app's images it no longer needs are removed
 #   sitekeeper-app rollback <app>           go back to the tag before the current one
-#   sitekeeper-app secret <app> <KEY>       set KEY in the app's secrets.env (value on stdin, one line)
+#   sitekeeper-app secret <app> <KEY>       set KEY in the app's secrets.env (value on stdin, one line), if
+#                                           secrets: in its app.yaml names it (no list: no name is allowed)
 #   sitekeeper-app status <app>             tag, container state and health
 #   sitekeeper-app logs <app>               the last 200 log lines
 #   sitekeeper-app backup <app>|--all       sqlite3 .backup of the app's database (nightly by timer;
@@ -333,6 +334,10 @@ case "$cmd" in
   secret)
     key=${3:-}
     [[ "$key" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]] || die "not a variable name: '$key'"
+    # Only names the owner listed: one like NODE_OPTIONS would run code inside the container. What is
+    # already in secrets.env stays, listed or not.
+    names=$(sed -n 's/^secrets: *\[\([^]]*\)\].*/\1/p' "$dir/app.yaml")
+    [[ " ${names//,/ } " == *" $key "* ]] || die "$app doesn't allow a secret named $key: add it to secrets: in server/apps/$app/app.yaml and run bootstrap, then set it"
     value=$(head -c 4096 | head -n 1 | tr -d '\r\n')
     [ -n "$value" ] || die "no value on stdin"
     # Plain printable ASCII without $ (compose would read it as a variable), quotes, \ or `.

@@ -140,6 +140,35 @@ test('backup keeps keep_backups copies', { skip: why }, () => {
   } finally { s.done(); }
 });
 
+test('secret sets only the names app.yaml lists, and leaves the ones already there', { skip: why }, () => {
+  const s = setup({ appYaml: 'secrets: [API_KEY, API_USER,LAST]   # [NODE_OPTIONS]\n' });
+  const none = setup();
+  const env = (x) => fs.readFileSync(path.join(x.apps, 'secrets.env'), 'utf8');
+  try {
+    fs.writeFileSync(path.join(s.apps, 'secrets.env'), 'OLD_ONE=stays\nAPI_KEY=before\n');
+    for (const k of ['API_KEY', 'API_USER', 'LAST']) {
+      const r = s.run(['secret', 'demo', k], 'hush\n');
+      assert.strictEqual(r.status, 0, String(r.stderr));
+      assert.ok(!String(r.stdout).includes('hush'));
+    }
+    const want = 'OLD_ONE=stays\nAPI_KEY=hush\nAPI_USER=hush\nLAST=hush\n';
+    assert.strictEqual(env(s), want);
+    // Not listed, part of a listed name, or already there but no longer listed.
+    for (const k of ['NODE_OPTIONS', 'API', 'KEY', 'API_KEY2', 'OLD_ONE']) {
+      const r = s.run(['secret', 'demo', k], 'hush\n');
+      assert.notStrictEqual(r.status, 0, k);
+      assert.match(String(r.stderr), new RegExp(`demo doesn't allow a secret named ${k}: .*run bootstrap`));
+    }
+    assert.strictEqual(env(s), want);
+    // No list, an empty one, and one the server can't read: no name is allowed.
+    for (const line of ['', 'secrets: []\n', 'secrets:\n  - API_KEY\n']) {
+      fs.writeFileSync(path.join(none.apps, 'app.yaml'), `name: demo\nuid: ${UID}\n${line}`);
+      assert.match(String(none.run(['secret', 'demo', 'API_KEY'], 'hush\n').stderr), /doesn't allow a secret named API_KEY/, line);
+      assert.strictEqual(env(none), '');
+    }
+  } finally { s.done(); none.done(); }
+});
+
 test('deploy needs secrets only when compose.yaml reads secrets.env', { skip: why }, () => {
   const withSecrets = setup();
   const without = setup({ compose: 'services: {}\n' });

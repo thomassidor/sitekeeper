@@ -80,7 +80,7 @@ A site is static, an app, or a domain that only redirects, with aliases, cache r
 
 ### Small apps
 
-One container per app: an image you publish, a port on 127.0.0.1, its own data folder, read-only, no capabilities, limits on processes and memory, no way to the cloud's metadata service. Deployed by tag with a health check and a way back, SQLite backed up nightly, secrets kept on the server only. `analytics: true` on a static site sends `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app.
+One container per app: an image you publish, a port on 127.0.0.1, its own data folder, read-only, no capabilities, limits on processes and memory, no way to the cloud's metadata service. Deployed by tag with a health check and a way back, SQLite backed up nightly, secrets kept on the server only, under names you list. `analytics: true` on a static site sends `/_tk/` to a [tallykeeper](https://github.com/thomassidor/tallykeeper) app.
 
 </td>
 </tr>
@@ -176,7 +176,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
 | `hostctl deploy <domain> --dir <build> [--dry-run]` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. `--dry-run` shows what it would do and changes nothing. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
-| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. `app secret` sets a secret on the server only. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. `app remove` takes an app off the server that is no longer in the configuration, and keeps its data unless told otherwise. |
+| `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. `app secret` sets a secret on the server only, if the app's `app.yaml` lists its name. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. `app remove` takes an app off the server that is no longer in the configuration, and keeps its data unless told otherwise. |
 | `hostctl check` | Check the whole configuration locally: server, zones, sites and apps. |
 | `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
 
