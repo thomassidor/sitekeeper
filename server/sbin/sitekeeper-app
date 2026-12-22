@@ -10,6 +10,8 @@
 #   sitekeeper-app logs <app>               the last 200 log lines
 #   sitekeeper-app backup <app>|--all       sqlite3 .backup of the app's database (nightly by timer;
 #                                           keep_backups: in app.yaml copies kept, 14 if not set)
+#   sitekeeper-app backup-ages              when each app's database was last backed up (read-only;
+#                                           sitekeeper-facts asks, the folders being root's)
 #   sitekeeper-app restore <app> [backup]   put a SQLite database (on stdin, or one of the app's own
 #                                           backups by its file name) in place of the app's own: stops
 #                                           the app, checks the file, moves the old database aside into
@@ -55,6 +57,7 @@ if [ "$cmd" = login ]; then
   exit 0
 fi
 if [ "$cmd" = backup ] && [ "$app" = --all ]; then :
+elif [ "$cmd" = backup-ages ] && [ $# -eq 1 ]; then :
 else
   [[ "$app" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "not an app name: '$app'"
   [ -f "$APPS/$app/compose.yaml" ] || die "no app $app (bootstrap installs apps from server/apps/)"
@@ -144,6 +147,28 @@ backup() {
   chown root:root "$DATA/$a/backups/$out"; chmod 600 "$DATA/$a/backups/$out"
   ls -1t "$DATA/$a/backups/"*.db | tail -n +$((keep + 1)) | xargs -r rm -f
   echo "$a: backed up to $DATA/$a/backups/$out ($(stat -c %s "$DATA/$a/backups/$out") bytes)"
+}
+
+# One line per app with a database, "<app> <state> <unix time>" (lib/health.js judges them):
+#   kept <when>     the newest backup, by the nightly timer or by hand
+#   none <when>     no backup; when the database file was made
+#   nofile <when>   deployed, but the database isn't there; when it was last deployed
+# An app without sqlite: in app.yaml, or never deployed and without a database, has no line.
+backup_ages() {
+  local f a db when
+  for f in "$APPS"/*/compose.yaml; do
+    [ -e "$f" ] || continue
+    a=$(basename "$(dirname "$f")")
+    db=$(app_db "$a")
+    [ -n "$db" ] || continue
+    when=
+    if [ -d "$DATA/$a/backups" ]; then
+      when=$(find "$DATA/$a/backups" -maxdepth 1 -type f -name "${db%.db}-[0-9]*T[0-9]*Z.db" -printf '%Ts\n' | sort -n | tail -n 1)
+    fi
+    if [ -n "$when" ]; then echo "$a kept $when"
+    elif [ -f "$DATA/$a/data/$db" ]; then echo "$a none $(stat -c %W "$DATA/$a/data/$db")"
+    elif grep -q '^TAG=' "$APPS/$a/.env" 2>/dev/null; then echo "$a nofile $(stat -c %Y "$APPS/$a/.env")"; fi
+  done
 }
 
 # The database comes on stdin into a staging folder; only a file that is SQLite and passes
@@ -271,7 +296,10 @@ case "$cmd" in
       done
       [ -z "$failed" ] || die "not backed up:$failed"
     else backup "$app"; fi ;;
+  backup-ages)
+    [ $# -eq 1 ] || die "usage: sitekeeper-app backup-ages"
+    backup_ages ;;
   restore)
     restore "${3:-}" ;;
-  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | restore <app> [backup] | login <registry> <user>" ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup] | login <registry> <user>" ;;
 esac

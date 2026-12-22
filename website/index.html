@@ -72,7 +72,7 @@ example.com: 17 files locally; live release 2026-12-13T19-57-17Z
     </article>
     <article>
       <h3>One health check</h3>
-      <p><code>hostctl health</code> looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services and backups, and a Synology NAS at home if you have one. Exit code 1 if anything is off. In between, the server writes its own state as JSON every minute, at a secret address a dashboard can poll.</p>
+      <p><code>hostctl health</code> looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, backups (the server's, and how old each app's newest one is), and a Synology NAS at home if you have one. Exit code 1 if anything is off. In between, the server writes its own state as JSON every minute, at a secret address a dashboard can poll.</p>
     </article>
   </div>
 </section>

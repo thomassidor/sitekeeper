@@ -52,3 +52,10 @@ for d in /srv/sites/*; do
      || [ -L "$d/$t" ] || [ ! -d "$d/$t" ]; then odd=$((odd + 1)); fi
 done
 p current "read$odd"
+# When each app's database was last backed up. The folders are root's, so deploy asks through its sudo.
+helper=/usr/local/sbin/sitekeeper-app
+# (/dev/null: over ssh, stdin is this script.)
+if [ "$(id -u)" = 0 ]; then ages=$("$helper" backup-ages 2>/dev/null </dev/null)
+else ages=$(sudo -n "$helper" backup-ages 2>/dev/null </dev/null); fi && found=read || found=
+p backups "$found"
+[ -z "$found" ] || while read -r line; do [ -z "$line" ] || p appbackup "$line"; done <<< "$ages"

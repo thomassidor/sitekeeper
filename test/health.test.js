@@ -89,7 +89,7 @@ test('the newest finished backup of this server counts', () => {
 
 const SECONDS = 1796990000;
 const lines = {
-  now: SECONDS, disk: 7, inodes: 3, memory: 87, ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0', current: 'read0',
+  now: SECONDS, disk: 7, inodes: 3, memory: 87, ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0', current: 'read0', backups: 'read',
 };
 const { UNITS } = h;
 const report = (change = {}, units = {}, failed = []) => [
@@ -120,8 +120,29 @@ test('each server problem is reported once', () => {
   one(inside({}, {}, ['certbot.service']), 'warn failed on the server: certbot.service');
 });
 
+test('an app\'s database backup that is late or missing is a warning, with room for a new app', () => {
+  const HOUR = 3600;
+  const app = (state, hours) => inside({ appbackup: `demo ${state} ${SECONDS - hours * HOUR}` });
+  for (const state of ['kept', 'none', 'nofile']) {
+    assert.deepStrictEqual(app(state, 1), [], state);
+    assert.deepStrictEqual(app(state, 26), [], state); // a night of 25 hours, and the timer's delay
+    assert.strictEqual(app(state, 31).length, 1, state);
+  }
+  assert.deepStrictEqual(app('kept', 31), ['warn app demo\'s newest database backup is 31 hours old']);
+  assert.deepStrictEqual(app('kept', 24 * 9), ['warn app demo\'s newest database backup is 9 days old']);
+  assert.deepStrictEqual(app('none', 31), ['warn app demo\'s database has no backup']);
+  assert.deepStrictEqual(app('nofile', 31), ['warn app demo\'s database isn\'t there to back up']);
+  // stat gives 0 when the file system doesn't know when a file was made.
+  for (const odd of ['demo none 0', 'demo kept', 'demo other 1', `demo other ${SECONDS}`]) {
+    assert.deepStrictEqual(inside({ appbackup: odd }), ['warn app demo\'s database backups: couldn\'t be checked'], odd);
+  }
+  // Each app for itself.
+  const two = h.serverInside(h.serverFacts(`${report()}\nappbackup\ta kept ${SECONDS - HOUR}\nappbackup\tb kept ${SECONDS - 50 * HOUR}\n`));
+  assert.deepStrictEqual(problems(two), ['warn app b\'s newest database backup is 2 days old']);
+});
+
 test('what couldn\'t be read is never reported as fine', () => {
-  for (const k of ['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links', 'current']) assert.strictEqual(inside({ [k]: '' }).length, 1, k);
+  for (const k of ['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links', 'current', 'backups']) assert.strictEqual(inside({ [k]: '' }).length, 1, k);
   assert.strictEqual(inside({ links: '0' }).length, 1); // find was refused
   const nothing = h.serverInside(h.serverFacts(''));
   assert.ok(nothing.length > 5);

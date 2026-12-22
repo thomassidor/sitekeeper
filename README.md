@@ -89,7 +89,7 @@ One container per app: an image you publish, a port on 127.0.0.1, its own data f
 
 ### One health check
 
-`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services and backups, and a Synology NAS if you have one. Exit code 1 if anything is off. Between runs, the server writes its own state (CPU, memory, disk, network, load, services, updates, apps) as JSON every minute, for a dashboard to poll from a site with `type: status`.
+`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, backups (the server's, and how old each app's newest one is), and a Synology NAS if you have one. Exit code 1 if anything is off. Between runs, the server writes its own state (CPU, memory, disk, network, load, services, updates, apps) as JSON every minute, for a dashboard to poll from a site with `type: status`.
 
 </td>
 <td valign="top">

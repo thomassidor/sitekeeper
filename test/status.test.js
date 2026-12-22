@@ -18,7 +18,7 @@ const SECONDS = 1796990000;
 const base = {
   name: 'example-web', now: SECONDS, expected: h.UNITS.join(' '), disk: 7, disksize: 38, inodes: 3, memory: 87, memsize: 3820,
   up: 86400, load: '0.08 0.03 0.01', cpus: 2, swap: '0 0', procs: 120, conns: 4, kernel: '7.0.0-15-generic', os: 'Ubuntu 26.04 LTS',
-  cpustat: '1000 0 500 8000 100 0 50 50', net: 'eth0 100000 50000', diskio: '4096 8192', ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0', current: 'read0',
+  cpustat: '1000 0 500 8000 100 0 50 50', net: 'eth0 100000 50000', diskio: '4096 8192', ntp: 'yes', upgraded: SECONDS - 8 * 3600, pending: '1;1', links: 'read0', current: 'read0', backups: 'read',
 };
 const facts = (change = {}, units = {}, failed = [], apps = {}) => [
   ...Object.entries({ ...base, ...change }).map(([k, v]) => `${k}\t${v}`),
@@ -59,7 +59,9 @@ test('the level is the one hostctl health gives the same facts', { skip }, () =>
     [{ upgraded: SECONDS - 4 * 86400 }], [{ upgraded: SECONDS - 9 * 86400 }], [{ reboot: SECONDS - 3 * 86400 }],
     [{ links: 'read1' }], [{ current: 'read2' }], [{ links: '0' }],
     [{}, { caddy: 'failed' }, ['caddy.service']], [{}, {}, ['certbot.service']], [{}, { 'sitekeeper-status.timer': 'inactive' }],
-    ...['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links', 'current'].map((k) => [{ [k]: '' }]),
+    ...['kept', 'none', 'nofile', 'other'].flatMap((s) => [29, 31].map((n) => [{ appbackup: `demo ${s} ${SECONDS - n * 3600}` }])),
+    [{ appbackup: 'demo none 0' }], [{ appbackup: 'demo kept' }], [{ now: '', upgraded: '', appbackup: `demo kept ${SECONDS}` }],
+    ...['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links', 'current', 'backups'].map((k) => [{ [k]: '' }]),
   ];
   for (const c of cases) {
     const text = facts(...c);
