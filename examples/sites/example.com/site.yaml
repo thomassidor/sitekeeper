@@ -8,6 +8,9 @@ spa: false
 cache:
   - { paths: ["/assets/*"], value: "public, max-age=31536000, immutable" }
   - { default: true, value: "no-cache" }
+# apps:                # paths of this site that are apps (server/apps/<app>); the rest stays files
+#   - { path: /demo, app: demo, headers: { Strict-Transport-Security: "max-age=31536000; includeSubDomains" } }
+#                      # /demo and /demo/* with the path unchanged; the headers and cache rules here don't apply there
 headers:
   Strict-Transport-Security: "max-age=31536000; includeSubDomains"
   X-Content-Type-Options: nosniff

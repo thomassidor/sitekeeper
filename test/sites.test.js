@@ -115,6 +115,32 @@ test('analytics: /_tk/* to tallykeeper, unlogged, before file_server; refused wi
   assert.throws(() => validate({ ...base, analytics: 'yes' }, 'example.com'), /true or false/);
 });
 
+test('apps: a path of a static site goes to an app, out of reach of the site\'s headers and cache rules', () => {
+  const doc = { ...base, live: true, apps: [{ path: '/demo', app: 'tallykeeper', headers: { 'X-A': 'b' } }] };
+  const c = caddyConfig(validate(doc, 'example.com'));
+  assert.ok(c.includes('\t@app0 path /demo /demo/*\n\thandle @app0 {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n\theader @app0 {\n\t\tX-A "b"\n\t\t-Server\n\t}\n'), c);
+  assert.ok(c.includes('\t@site not path /demo /demo/*\n\theader @site {\n\t\tX-Content-Type-Options "nosniff"\n\t\t-Server\n\t}\n'), c);
+  assert.doesNotMatch(c, /^\theader \{/m);
+  assert.match(c, /@cache0 \{\n\t\tpath \/assets\/\*\n\t\tnot path \/demo \/demo\/\*\n/);
+  assert.match(c, /@cache1 \{\n\t\tpath \*\.css\n\t\tnot path \/assets\/\* \/demo \/demo\/\*\n/);
+  assert.match(c, /@cachedefault not path \/assets\/\* \*\.css \/demo \/demo\/\*\n/);
+  // With only the default cache rule, too; and a single-page app's fallback stays out of the way.
+  assert.match(caddyConfig(validate({ ...doc, cache: [{ default: true, value: 'x' }] }, 'example.com')), /@cachedefault not path \/demo \/demo\/\*\n/);
+  assert.doesNotMatch(caddyConfig(validate({ ...doc, spa: true }, 'example.com')), /^\ttry_files/m);
+  // An empty list changes nothing.
+  assert.strictEqual(caddyConfig(validate({ ...base, apps: [] }, 'example.com')), caddyConfig(validate(base, 'example.com')));
+  const bad = (apps, why) => assert.throws(() => validate({ ...base, apps }, 'example.com'), why, JSON.stringify(apps));
+  for (const path of ['/', '/demo/', 'demo', '/a b', '/a*', '/../x', '/_tk', '/Demo', '', undefined]) bad([{ path, app: 'tallykeeper' }], /path is like \/demo/);
+  bad([{ path: '/demo', app: 'nope' }], /no server\/apps\/nope/);
+  bad([{ path: '/demo', app: 'tallykeeper', cache: [] }], /has no cache/);
+  bad([{ path: '/demo', app: 'tallykeeper', headers: { 'X-A': '{env.HOME}' } }], /not allowed/);
+  for (const other of ['/demo', '/demo/x']) bad([{ path: '/demo', app: 'tallykeeper' }, { path: other, app: 'tallykeeper' }], /overlap/);
+  validate({ ...base, apps: [{ path: '/demo', app: 'tallykeeper' }, { path: '/demo2', app: 'tallykeeper' }] }, 'example.com');
+  for (const [type, more] of [['app', { app: 'tallykeeper' }], ['redirect', { to: 'https://example.org' }], ['status', {}]]) {
+    assert.throws(() => validate({ domain: 'example.com', type, ...more, apps: [] }, 'example.com'), /has no apps/);
+  }
+});
+
 test('bad values are refused', () => {
   assert.throws(() => validate({ ...base, domain: 'other.com' }, 'example.com'), /domain is/);
   assert.throws(() => validate({ ...base, headers: { 'X-Evil': 'a"\n}' } }, 'example.com'), /not allowed/);

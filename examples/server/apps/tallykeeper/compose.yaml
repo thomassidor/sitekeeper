@@ -6,6 +6,7 @@
 services:
   tallykeeper:
     image: ghcr.io/thomassidor/tallykeeper:${TAG:?set by sitekeeper-app}
+    # command: ["node", "other.js"]   # optional: run this instead of the image's own command (a list)
     restart: unless-stopped
     # Its own uid, unused on the host (1000, the image's node user, is deploy there). tallykeeper
     # writes only /data, so any uid works.

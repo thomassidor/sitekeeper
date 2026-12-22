@@ -32,6 +32,16 @@ test('every app in the repo has the allowed shape', () => {
   assert.strictEqual(checkCompose(good(), app), true);
 });
 
+test('command: a list of plain words, run instead of the image\'s own', () => {
+  const d = good();
+  d.services.demo.command = ['node', 'bin/demo.mjs', '--base', '/demo'];
+  assert.strictEqual(checkCompose(d, app), true);
+  for (const c of ['node bin/demo.mjs', [], [1], ['a', '${TAG}'], ['`id`'], ['a\nb'], [['a']], {}, null]) {
+    d.services.demo.command = c;
+    assert.throws(() => checkCompose(d, app), /command must be a list/, JSON.stringify(c));
+  }
+});
+
 test('compose files that would give a container the host are refused', () => {
   const bad = [
     [(d) => { d.services.demo.privileged = true; }, /privileged/],

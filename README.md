@@ -73,7 +73,7 @@ A site with `live: false` is served only on the server's `127.0.0.1:8080`, next 
 
 ### A constrained Caddy
 
-A site is static, an app, or a domain that only redirects, with aliases, cache rules, headers and 301s for old paths, all in `sites/<domain>/site.yaml`. The Caddy config is generated from it and installed by a root helper that accepts only files shaped the way hostctl writes them.
+A site is static, an app, or a domain that only redirects, with aliases, cache rules, headers and 301s for old paths, all in `sites/<domain>/site.yaml`. A path of a static site can be an app of its own (`apps:`). The Caddy config is generated from it and installed by a root helper that accepts only files shaped the way hostctl writes them.
 
 </td>
 <td valign="top">

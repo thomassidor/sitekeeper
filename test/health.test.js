@@ -45,6 +45,13 @@ test('a site\'s names: its own, and aliases that redirect to it', () => {
   assert.deepStrictEqual(h.siteNames({ type: 'app', domain: 'c.example', aliases: [], healthPath: '/healthz' }), [
     { host: 'c.example', expect: { page: true, path: '/healthz' } },
   ]);
+  // A path of a static site that is an app is asked for as well, by its own health path.
+  const withApp = h.siteNames({ type: 'static', domain: 'd.example', aliases: [], apps: [{ path: '/demo', healthPath: '/demo/healthz' }] });
+  assert.deepStrictEqual(withApp, [
+    { host: 'd.example', expect: { page: true, path: '/' } },
+    { host: 'd.example', expect: { page: true, path: '/demo/healthz', under: '/demo' } },
+  ]);
+  assert.match(h.siteAnswer('d.example', withApp[1].expect, { address: '192.0.2.1', status: 502, bytes: 0 }, ['192.0.2.1']).text, /^https:\/\/d\.example\/demo: answers 502/);
   assert.deepStrictEqual(h.siteNames({ type: 'redirect', domain: 'b.example', to: 'https://a.example', aliases: ['www.b.example'] }), [
     { host: 'b.example', expect: { redirect: 'https://a.example/' } },
     { host: 'www.b.example', expect: { redirect: 'https://a.example/' } },
