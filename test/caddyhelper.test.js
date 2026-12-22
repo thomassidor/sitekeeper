@@ -72,6 +72,10 @@ test('configs that reach beyond the site are refused', { skip: !hasBash && 'no b
     'example.com {\n\thandle @app0 {\n\t\treverse_proxy 127.0.0.1:4380 {\n\t\t\theader_up Host x\n\t\t}\n\t}\n}\n',
     'example.com {\n\thandle @a /x {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n}\n',
     'example.com {\n\theader @a b {\n\t\tX-A "b"\n\t}\n}\n',
+    // Matchers: whether the requested file exists, no other file and no other root.
+    'example.com {\n\t@a {\n\t\tfile /etc/passwd\n\t}\n}\n',
+    'example.com {\n\t@a {\n\t\tfile {\n\t\t\troot /var/lib/caddy\n\t\t}\n\t}\n}\n',
+    'example.com {\n\t@a {\n\t\tfile {path} {uri}\n\t}\n}\n',
     'example.com {\n\theader @app0 {\n\t\troot * /var/lib/caddy\n\t}\n}\n',
     // Moved paths: only to https://<domain>{uri}, nothing else from the request.
     'example.com {\n\tredir @a http://evil.com{uri} permanent\n}\n',

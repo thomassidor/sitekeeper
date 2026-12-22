@@ -75,7 +75,7 @@ async function nameserver(onUdp, onTcp) {
   await new Promise((r) => tcp.listen(0, '127.0.0.1', r));
   const { port } = tcp.address();
   const udp = dgram.createSocket('udp4');
-  udp.on('message', (q, from) => udp.send(onUdp(q), from.port, from.address));
+  udp.on('message', (q, from) => { const a = onUdp(q); if (a) udp.send(a, from.port, from.address); }); // null: lost
   await new Promise((r) => udp.bind(port, '127.0.0.1', r));
   return { port, close: () => { udp.close(); tcp.close(); } };
 }
@@ -100,5 +100,19 @@ test('an answer that is not DNS is an error, not a crash', async () => {
   const ns = await nameserver((q) => Buffer.concat([q.subarray(0, 4), Buffer.from('ffffffffffffffff', 'hex'), Buffer.from([0xc0])]), () => {});
   try {
     await assert.rejects(query('example.com', 'A', { server: '127.0.0.1', port: ns.port }), /isn't readable DNS/);
+  } finally { ns.close(); }
+});
+
+test('a lost packet is asked for again; a server that never answers is an error after three tries', async () => {
+  let asked = 0;
+  let lost = 2;
+  const ns = await nameserver((q) => (++asked > lost ? respond(q, { answers: [{ type: 1, rdata: Buffer.from([203, 0, 113, 10]) }] }) : null), () => {});
+  const ask = () => query('example.com', 'A', { server: '127.0.0.1', port: ns.port, recursive: false, timeout: 100 });
+  try {
+    assert.deepStrictEqual((await ask()).answer.map((r) => r.value), ['203.0.113.10']);
+    assert.strictEqual(asked, 3);
+    lost = Infinity;
+    await assert.rejects(ask(), /no answer from 127\.0\.0\.1 \(asked 3 times/);
+    assert.strictEqual(asked, 6);
   } finally { ns.close(); }
 });

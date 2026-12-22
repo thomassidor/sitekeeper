@@ -39,7 +39,7 @@ This repo is the code: `bin/hostctl`, `lib/`, `server/bootstrap.sh` and the help
 ## Rules
 
 1. **Everything goes through `hostctl`.** Don't change the server, DNS or Caddy by hand. If `hostctl` can't do something, extend it in this repo, then run it. The repo must always be able to rebuild the platform.
-2. **DNS changes: always plan first.** Run `hostctl dns plan <zone>` and show the owner the plan before `apply`. Changes to MX, NS, SPF, DKIM, DMARC or any `_domainkey` record break email if they're wrong, so apply them only after the owner explicitly approves. `apply` refuses mail changes without `--mail`.
+2. **DNS changes: always plan first.** Run `hostctl dns plan <zone>` and show the owner the plan before `apply`. Changes to MX, NS, SPF, DKIM, DMARC or any `_domainkey` record break email if they're wrong, so apply them only after the owner explicitly approves. `apply` refuses mail changes without `--mail`, a new TTL included (also the zone's default, when a mail record uses it).
 3. **Run `hostctl dns verify` before every nameserver switch.** Don't switch nameservers unless verify shows zero differences.
 4. **Never read, print or commit `.env`** or any token. `hostctl` loads `.env` itself.
 5. **Ask the owner first** before anything that:
@@ -59,7 +59,8 @@ This repo is the code: `bin/hostctl`, `lib/`, `server/bootstrap.sh` and the help
 ## hostctl
 
 ```
-bin/hostctl check                          the whole configuration, locally (server.yaml, zones, sites, apps); run it after
+bin/hostctl check                          the whole configuration, locally (server.yaml, zones, sites, apps), and what clashes in it
+                                           (a port, uid or site name used twice, a CNAME next to other records); run it after
                                            changing any of it
 bin/hostctl doctor                         check every token in .env (read-only, never prints them)
 bin/hostctl health [--quiet]               is everything all right: sites, certificates, domains, DNS, server, backups, NAS
