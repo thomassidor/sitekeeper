@@ -31,6 +31,9 @@ test('every site hostctl knows passes, live and in preview', { skip: !hasBash &&
   const tracked = validate({ domain: 'example.com', type: 'static', live: true, analytics: true }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(tracked)).status, 0);
   assert.strictEqual(check('example.com', caddyConfig({ ...tracked, spa: true })).status, 0);
+  const withApps = validate({ domain: 'example.com', type: 'static', live: true, analytics: true, cache: [{ paths: ['/a/*'], value: 'x' }, { default: true, value: 'no-cache' }], headers: { 'X-A': 'b' },
+    apps: [{ path: '/demo', app: 'tallykeeper', headers: { 'X-B': 'c' } }, { path: '/more/two', app: 'tallykeeper' }] }, 'example.com');
+  for (const more of [{}, { live: false }, { spa: true }]) assert.strictEqual(check('example.com', caddyConfig({ ...withApps, ...more })).status, 0);
   for (const live of [true, false]) {
     const appSite = validate({ domain: 'stats.example.com', type: 'app', app: 'tallykeeper', live, headers: { 'X-A': 'b' } }, 'stats.example.com');
     assert.strictEqual(check('stats.example.com', caddyConfig(appSite)).status, 0);
@@ -63,6 +66,13 @@ test('configs that reach beyond the site are refused', { skip: !hasBash && 'no b
     'example.com {\n\thandle /_tk/* {\n\t\treverse_proxy 127.0.0.1:4380 {\n\t\t\theader_up Host x\n\t\t}\n\t}\n}\n',
     'example.com {\n\thandle {\n\t\troot * /var/lib/caddy\n\t}\n}\n',
     'example.com {\n\thandle {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n}\n',
+    // A path that is an app: the same proxy only, and nothing else in its handler.
+    'example.com {\n\thandle @app0 {\n\t\treverse_proxy 127.0.0.1:2019\n\t}\n}\n',
+    'example.com {\n\thandle @app0 {\n\t\troot * /var/lib/caddy\n\t\tfile_server\n\t}\n}\n',
+    'example.com {\n\thandle @app0 {\n\t\treverse_proxy 127.0.0.1:4380 {\n\t\t\theader_up Host x\n\t\t}\n\t}\n}\n',
+    'example.com {\n\thandle @a /x {\n\t\treverse_proxy 127.0.0.1:4380\n\t}\n}\n',
+    'example.com {\n\theader @a b {\n\t\tX-A "b"\n\t}\n}\n',
+    'example.com {\n\theader @app0 {\n\t\troot * /var/lib/caddy\n\t}\n}\n',
     // Moved paths: only to https://<domain>{uri}, nothing else from the request.
     'example.com {\n\tredir @a http://evil.com{uri} permanent\n}\n',
     'example.com {\n\tredir @a https://evil.com/{path} permanent\n}\n',

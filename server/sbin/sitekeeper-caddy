@@ -10,7 +10,7 @@
 # file_server, encode, headers with plain values, cache matchers, redirects (every path, or matched
 # paths to https://<domain>{uri}), the error handler, an access log to
 # /var/log/caddy/<domain>.access.log, and a proxy to an app on 127.0.0.1:4300-4399 (the whole site,
-# or /_tk/* without logging, for tallykeeper), or the root /srv/status (a status site, sitekeeper-status's
+# /_tk/* without logging, for tallykeeper, or a path that is an app), or the root /srv/status (a status site, sitekeeper-status's
 # file). No import, no other root, no other proxy, no
 # placeholders but {uri}, {path} and {err.status_code}, no braces in comments, no backslash or backtick: this helper can't
 # be used to read Caddy's private keys or reach its admin API. (Nor can a symlink in a release: those
@@ -86,7 +86,8 @@ check() {
         elif [[ "$line" =~ ^${proxy_line}$ ]]; then :
         elif [ "$line" = "handle /_tk/* {" ]; then stack+=(analytics)
         elif [ "$line" = "handle {" ]; then stack+=(files)
-        elif [ "$line" = "header {" ]; then stack+=(header)
+        elif [[ "$line" =~ ^handle\ @app[0-9]+\ \{$ ]]; then stack+=(app)
+        elif [[ "$line" =~ ^header\ (@[a-z0-9]+\ )?\{$ ]]; then stack+=(header)
         elif [[ "$line" =~ ^@[a-z0-9]+\ \{$ ]]; then stack+=(matcher)
         elif [ "$line" = "handle_errors {" ]; then stack+=(errors)
         elif [ "$line" = "log {" ]; then stack+=(log)
@@ -102,6 +103,8 @@ check() {
         [[ "$line" =~ ^(not\ )?path\ ${paths}$ ]] || die "line $n: not allowed in a matcher: $line" ;;
       analytics)
         [[ "$line" = "log_skip" || "$line" =~ ^${proxy_line}$ ]] || die "line $n: not allowed in the /_tk/ handler: $line" ;;
+      app)
+        [[ "$line" =~ ^${proxy_line}$ ]] || die "line $n: not allowed in an app's handler: $line" ;;
       files)
         [[ "$line" == "try_files {path} /index.html" || "$line" == "file_server" ]] || die "line $n: not allowed in a handle block: $line" ;;
       errors)
