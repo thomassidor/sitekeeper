@@ -37,7 +37,8 @@ p upgraded "$(stat -c %Y /var/lib/apt/periodic/upgrade-stamp 2>/dev/null)"
 p pending "$(/usr/lib/update-notifier/apt-check 2>&1 | grep -E '^[0-9]+;[0-9]+$')"
 [ -e /var/run/reboot-required ] && p reboot "$(stat -c %Y /var/run/reboot-required)"
 # A symlink in a release could make Caddy serve files from outside it. hostctl never uploads one.
-links=$(find /srv/sites/*/releases -type l 2>/dev/null) && found=read || found=
+# (find on /srv/sites itself, so a server without a static site yet is read too, as none.)
+links=$(find /srv/sites -mindepth 2 \( -path '/srv/sites/*/releases' -o -path '/srv/sites/*/releases/*' \) -type l 2>/dev/null) && found=read || found=
 p links "$found$(printf '%s' "$links" | grep -c .)"
 # current is a symlink deploy may change (Caddy serves it): it must name one of the site's own releases,
 # in a plain site folder. Pointed elsewhere, at /var/lib/caddy say, Caddy would serve its own keys.

@@ -4,6 +4,8 @@
 process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..', 'examples');
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const h = require('../lib/health');
@@ -111,4 +113,20 @@ test('CPU, network and disk are rates since the run before', { skip }, () => {
   const reset = status(facts() + before.replace('eth0 40000', 'eth0 400000'));
   assert.strictEqual(reset.network.rx_bytes_per_s, null);
   assert.strictEqual(reset.network.tx_bytes_per_s, 500);
+});
+
+test('facts: symlinks in releases are counted, and a server without a static site has none', { skip }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-facts-'));
+  try {
+    const script = fs.readFileSync(path.join(__dirname, '..', 'server', 'sbin', 'sitekeeper-facts'), 'utf8').replaceAll('/srv/sites', dir);
+    const links = () => /^links\t(.*)$/m.exec(spawnSync('bash', ['-s'], { input: script, encoding: 'utf8' }).stdout)[1];
+    assert.strictEqual(links(), 'read0');
+    fs.mkdirSync(path.join(dir, 'a.example', 'releases', 'r1', 'sub'), { recursive: true });
+    fs.symlinkSync('releases/r1', path.join(dir, 'a.example', 'current')); // this one belongs there
+    assert.strictEqual(links(), 'read0');
+    fs.symlinkSync('/etc', path.join(dir, 'a.example', 'releases', 'r1', 'sub', 'x'));
+    fs.mkdirSync(path.join(dir, 'b.example'));
+    fs.symlinkSync('/etc', path.join(dir, 'b.example', 'releases'));
+    assert.strictEqual(links(), 'read2');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
