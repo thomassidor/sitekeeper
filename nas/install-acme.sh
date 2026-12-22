@@ -2,7 +2,7 @@
 # nas/install-acme.sh: gives the NAS a Let's Encrypt certificate through Hetzner DNS (no port 80).
 #
 # For a Synology NAS (DSM 7) whose domain's DNS is at Hetzner. Run it on the NAS as root, once
-# (again later only to repair or change something). DSM has no SFTP, so copy it with cat:
+# (again later to repair or change something, such as the names). DSM has no SFTP, so copy it with cat:
 #   ssh <you>@<nas> "cat > install-acme.sh" < nas/install-acme.sh
 #   ssh -t <you>@<nas> sudo sh install-acme.sh "<certificate description in DSM>" "*.example.com"
 # Optional: RETIRED="old.example.com ..." before sh stops renewing earlier acme.sh certificates.
@@ -16,7 +16,8 @@
 #    project that holds only this domain's zone, so the NAS can't touch anything else.
 # 3. Issues one certificate for the given names (a wildcard is a good choice: a new app needs no
 #    certificate change, and its name doesn't appear in Certificate Transparency logs), with
-#    dns_hetznercloud (Let's Encrypt, DNS-01), so port 80 needn't be open.
+#    dns_hetznercloud (Let's Encrypt, DNS-01), so port 80 needn't be open. Run again with other names, it
+#    issues a new one; with the same names it leaves the certificate to the renewals.
 # 4. Deploys it into DSM with the synology_dsm hook and a temporary admin user (no DSM password
 #    stored), replacing the certificate with the given description, so services keep using it.
 # 5. Stops renewing the certificates it replaced (acme.sh --remove only renames their .conf).
@@ -49,7 +50,7 @@ NAMES=$2
 # The hook finds the certificate by its exact description. An empty one could also match DSM's
 # self-signed default certificate, so give the certificate a description in DSM first.
 [ -n "$DESC" ] || die "the description is empty; give the certificate one in DSM (Certificate > select it > Edit > Description) first"
-for t in curl tar sha256sum synouser synogroup synosetkeyvalue; do
+for t in curl tar sha256sum openssl synouser synogroup synosetkeyvalue; do
   command -v "$t" >/dev/null 2>&1 || [ -x "/usr/syno/sbin/$t" ] || [ -x "/usr/syno/bin/$t" ] || die "$t is missing"
 done
 export PATH="$PATH:/usr/syno/sbin:/usr/syno/bin"
@@ -92,10 +93,21 @@ else
 fi
 
 say "3. Certificate for $NAMES"
-if [ -f "$CONF_DIR/${MAIN}_ecc/fullchain.cer" ]; then
+# The names are read from the certificate itself. acme.sh compares them too, but with its own notes, which
+# have the new names from the moment it is asked, so after a failed try it would call the old one good.
+CERT="$CONF_DIR/${MAIN}_ecc/fullchain.cer"
+want=$(printf '%s\n' $NAMES | tr 'A-Z' 'a-z' | sort -u)
+have=
+force=
+if [ -f "$CERT" ]; then
+  have=$(openssl x509 -in "$CERT" -noout -text | grep -o 'DNS:[^, ]*' | cut -c5- | tr 'A-Z' 'a-z' | sort -u)
+  force=--force
+fi
+if [ "$have" = "$want" ]; then
   echo "already issued; acme.sh renews it (to force a new one: $ACME --renew $D --force)"
 else
-  $ACME --issue --dns dns_hetznercloud --dnssleep "$DNS_SLEEP" $D
+  [ -z "$force" ] || echo "the certificate there is for other names ($(echo $have)), so a new one is issued"
+  $ACME --issue --dns dns_hetznercloud --dnssleep "$DNS_SLEEP" $D $force
 fi
 
 say "4. Into DSM, replacing \"$DESC\""

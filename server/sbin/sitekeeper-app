@@ -31,6 +31,9 @@
 # server/apps/ (lib/apps.js checks their shape). deploy can choose a tag and a secret's value but
 # never what the compose file says, so it can't mount the host, add capabilities or publish ports.
 # deploy is not in the docker group: that would be root.
+#
+# deploy, rollback, backup, restore and remove take turns, one at a time for each app: one that finds
+# another at work waits for it, and gives up after ten minutes with nothing done.
 set -euo pipefail
 
 APPS=/etc/sitekeeper/apps
@@ -42,6 +45,8 @@ CADDY=/etc/caddy/sites
 KEEP_BACKUPS=14
 RESTORE_MAX=$((32 * 1024 * 1024 * 1024))
 HEALTH_WAIT=120
+LOCKS=/run/sitekeeper-app
+LOCK_WAIT=600
 
 die() { echo "sitekeeper-app: $*" >&2; exit 1; }
 
@@ -81,6 +86,26 @@ tag_now() { sed -n 's/^TAG=//p' "$dir/.env" 2>/dev/null || true; }
 tag_before() { sed -n 's/^TAG=//p' "$dir/.env.previous" 2>/dev/null || true; }
 container() { { compose ps -q "$app" 2>/dev/null || true; } | head -n 1; }
 running() { local id; id=$(container); [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" = true ]; }
+
+# This command's turn on app $1, until it ends. The lock is on an open file, which the programs started here
+# share: whatever happens to this script, the next command waits until the last of them is done. remove
+# runs backup in a process of its own, inside its own turn (sudo passes no such variable on from deploy).
+take_turn() {
+  [ "${SITEKEEPER_TURN:-}" != "$1" ] || return 0
+  install -d -m 700 -o root -g root "$LOCKS"
+  exec 9> "$LOCKS/$1.lock"
+  flock -n 9 || { echo "sitekeeper-app: waiting for another command on $1 to finish" >&2; flock -w "$LOCK_WAIT" 9; } \
+    || die "another command on $1 is still running after $LOCK_WAIT seconds; nothing was done"
+  # Copies of the database left by a backup or restore that was killed. No one else can be using them now.
+  rm -rf -- "$DATA/$1"/.backup-?????? "$DATA/$1"/.restore-??????
+}
+
+# A folder next to app $1's data for a copy of its database, gone when this script ends. Global: the trap
+# runs after the function that asked for it has returned.
+staging() {
+  stage=$(mktemp -d "$DATA/$1/.$2-XXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+}
 
 # Starts the given tag and waits for Docker's health check (the image's HEALTHCHECK).
 start() {
@@ -141,7 +166,7 @@ app_uid() { sed -n 's/^uid: *\([0-9]*\).*/\1/p' "$APPS/$1/app.yaml"; }
 as_app() { setpriv --reuid="$uid" --regid="$uid" --clear-groups -- "$@"; }
 
 backup() {
-  local a=$1 db uid stage out keep
+  local a=$1 db uid out keep
   db=$(app_db "$a")
   uid=$(app_uid "$a")
   keep=$(sed -n 's/^keep_backups: *\([0-9]*\).*/\1/p' "$APPS/$a/app.yaml")
@@ -155,7 +180,7 @@ backup() {
   # closing, root-owned ones would lock the app out of its database. It writes into a staging folder
   # that user owns; root then moves the checked copy into the root-only backups folder.
   install -d -m 700 -o root -g root "$DATA/$a/backups"
-  stage=$(mktemp -d "$DATA/$a/.backup-XXXXXX")
+  staging "$a" backup
   chown "$uid:$uid" "$stage"
   out="${db%.db}-$(date -u +%Y%m%dT%H%M%SZ).db"
   # .backup takes a consistent copy while the app keeps writing (WAL); the copy is then made a
@@ -163,10 +188,9 @@ backup() {
   if ! as_app sqlite3 "$DATA/$a/data/$db" ".backup '$stage/$out'" \
      || ! as_app sqlite3 "$stage/$out" 'PRAGMA journal_mode=DELETE;' >/dev/null \
      || [ "$(as_app sqlite3 "$stage/$out" 'PRAGMA integrity_check;')" != ok ]; then
-    rm -rf "$stage"; die "$a: the backup failed or fails integrity_check"
+    die "$a: the backup failed or fails integrity_check"
   fi
   mv "$stage/$out" "$DATA/$a/backups/$out"
-  rm -rf "$stage"
   chown root:root "$DATA/$a/backups/$out"; chmod 600 "$DATA/$a/backups/$out"
   ls -1t "$DATA/$a/backups/"*.db | tail -n +$((keep + 1)) | xargs -r rm -f
   echo "$a: backed up to $DATA/$a/backups/$out ($(stat -c %s "$DATA/$a/backups/$out") bytes)"
@@ -199,7 +223,7 @@ backup_ages() {
 # -wal and -shm, is moved into the root-only backups folder, never deleted; only the newest such copy
 # is kept there.
 restore() {
-  local db uid size was=no aside from
+  local db uid size was=no aside= from
   db=$(app_db "$app")
   uid=$(app_uid "$app")
   [ -n "$db" ] || die "$app has no sqlite: database in app.yaml"
@@ -210,8 +234,7 @@ restore() {
     [[ "$from" =~ ^[A-Za-z0-9_.-]+-[0-9]{8}T[0-9]{6}Z\.db$ ]] || die "not a backup name: '$from' (hostctl app status lists them)"
     [ -f "$DATA/$app/backups/$from" ] || die "$app has no backup $from (hostctl app status lists them)"
   fi
-  stage=$(mktemp -d "$DATA/$app/.restore-XXXXXX")
-  trap 'rm -rf "$stage"' EXIT   # stage is global: the trap runs after restore has returned
+  staging "$app" restore
   if [ -n "$from" ]; then
     cp "$DATA/$app/backups/$from" "$stage/$db"
   else
@@ -234,11 +257,12 @@ restore() {
     done
     chown -R root:root "$aside"
     ls -1dt "$DATA/$app/backups/"before-restore-* | tail -n +2 | xargs -r rm -rf
-    echo "sitekeeper-app: $app: the old database is in $aside"
   else
     rm -f "$DATA/$app/data/$db-wal" "$DATA/$app/data/$db-shm" "$DATA/$app/data/$db-journal"
   fi
+  # Nothing is said before the new one is in place: were hostctl gone, the message would end the script here.
   mv "$stage/$db" "$DATA/$app/data/$db"
+  [ -z "$aside" ] || echo "sitekeeper-app: $app: the old database is in $aside"
   echo "sitekeeper-app: $app: $db restored ($size bytes)"
   if [ "$was" = yes ]; then
     start "$(tag_now)" || die "$app did not become healthy again on $(tag_now) with the restored database"
@@ -277,7 +301,7 @@ remove() {
     # Stopped first, so the last backup has everything.
     if running; then was=yes; fi
     compose stop >&2 || die "could not stop $app; nothing was removed"
-    if [ -z "$1" ] && ! bash "$0" backup "$app"; then
+    if [ -z "$1" ] && ! SITEKEEPER_TURN=$app bash "$0" backup "$app"; then
       [ "$was" = no ] || compose start >&2 || true
       die "the last backup of $app failed, so nothing was removed"
     fi
@@ -295,6 +319,11 @@ remove() {
     echo "sitekeeper-app: $app: its data and backups are deleted ($DATA/$app)"
   else echo "sitekeeper-app: $app: its data is kept in $DATA/$app/data, its backups in $DATA/$app/backups"; fi
 }
+
+case "$cmd" in
+  deploy|rollback|restore|remove) take_turn "$app" ;;
+  backup) [ "$app" = --all ] || take_turn "$app" ;;
+esac
 
 case "$cmd" in
   deploy)

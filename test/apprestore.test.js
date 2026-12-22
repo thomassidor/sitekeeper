@@ -1,13 +1,13 @@
 'use strict';
-// server/sbin/sitekeeper-app deploy (and the images it removes), rollback, restore, backup and remove, run against temporary folders: a copy of the helper
-// with APPS and DATA pointed there, and a stand-in docker on PATH that records what it was asked.
+// server/sbin/sitekeeper-app deploy (and the images it removes), rollback, restore, backup and remove, and the turns
+// they take, run against temporary folders: a copy of the helper with APPS and DATA pointed there, and a stand-in docker on PATH that records what it was asked.
 // Needs root (chown to the app's uid, setpriv) and sqlite3, so it is skipped elsewhere.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const HELPER = path.join(__dirname, '..', 'server', 'sbin', 'sitekeeper-app');
 const UID = 10360;
@@ -30,7 +30,8 @@ function setup({ running = false, appYaml = '', compose = 'env_file: [secrets.en
   fs.writeFileSync(path.join(apps, 'demo', 'secrets.env'), '');
   const helper = fs.readFileSync(HELPER, 'utf8')
     .replace(/^APPS=.*$/m, `APPS=${apps}`).replace(/^DATA=.*$/m, `DATA=${data}`).replace(/^HEALTH_WAIT=.*$/m, 'HEALTH_WAIT=4')
-    .replace(/^LISTED=.*$/m, `LISTED=${root}/apps.list`).replace(/^CADDY=.*$/m, `CADDY=${root}/caddy`);
+    .replace(/^LISTED=.*$/m, `LISTED=${root}/apps.list`).replace(/^CADDY=.*$/m, `CADDY=${root}/caddy`)
+    .replace(/^LOCKS=.*$/m, `LOCKS=${root}/locks`).replace(/^LOCK_WAIT=.*$/m, 'LOCK_WAIT=1');
   fs.writeFileSync(path.join(bin, 'sitekeeper-app'), helper, { mode: 0o755 });
   // compose ps -q gives an id while "running" exists; stop removes it, up makes it; inspect says healthy.
   // Images are lines "<repository> <tag>" in the file images: pull adds one, image rm takes one away,
@@ -57,7 +58,17 @@ exit 0
   if (running) fs.writeFileSync(path.join(root, 'running'), '');
   const run = (args, input) => spawnSync('bash', [path.join(bin, 'sitekeeper-app'), ...args], { input, env: { PATH: `${bin}:${process.env.PATH}` } });
   const log = () => (fs.existsSync(path.join(root, 'docker.log')) ? fs.readFileSync(path.join(root, 'docker.log'), 'utf8') : '');
-  return { root, data: path.join(data, 'demo'), apps: path.join(apps, 'demo'), run, log, done: () => fs.rmSync(root, { recursive: true, force: true }) };
+  // The same without waiting for it to end; `patient` waits longer for its turn. ended: { code, out, err }.
+  const start = (args, { patient = false, stdin = 'pipe' } = {}) => {
+    if (patient) fs.writeFileSync(path.join(bin, 'patient'), helper.replace(/^LOCK_WAIT=.*$/m, 'LOCK_WAIT=20'));
+    const p = spawn('bash', [path.join(bin, patient ? 'patient' : 'sitekeeper-app'), ...args], { stdio: [stdin, 'pipe', 'pipe'], env: { PATH: `${bin}:${process.env.PATH}` } });
+    let out = ''; let err = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.ended = new Promise((resolve) => p.on('close', (code) => resolve({ code, out, err })));
+    return p;
+  };
+  return { root, bin, start, data: path.join(data, 'demo'), apps: path.join(apps, 'demo'), run, log, done: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
 function makeDb(dir, value, wal = false) {
@@ -413,5 +424,98 @@ test('remove: an app never deployed, and images another app uses', { skip: why }
     assert.strictEqual(r.status, 0, String(r.stderr));
     assert.ok(!fs.existsSync(s.apps));
     assert.deepStrictEqual(images(s), ['example.test/demo:0.9.0', 'example.test/other:0.9.0']);
+  } finally { s.done(); }
+});
+
+// Copies of the database in hidden folders, and waiting until something is so (ten seconds at most).
+const copies = (s) => fs.readdirSync(s.data).filter((n) => /^\.(backup|restore)-/.test(n));
+async function until(so, what) {
+  for (let i = 0; i < 500; i++) { if (so()) return; await new Promise((r) => setTimeout(r, 20)); }
+  assert.fail(`never happened: ${what}`);
+}
+function withDb(opts) {
+  const s = setup({ running: true, compose: DEMO, ...opts });
+  fs.writeFileSync(path.join(s.data, 'data', 'demo.db'), makeDb(s.root, 'old'));
+  fs.chownSync(path.join(s.data, 'data', 'demo.db'), UID, UID);
+  return s;
+}
+
+test('backup, restore, deploy, rollback and remove of one app take turns', { skip: why }, async () => {
+  const s = withDb();
+  try {
+    fs.writeFileSync(path.join(s.root, 'apps.list'), 'other\n');
+    const restore = s.start(['restore', 'demo']); // its database is still on its way
+    await until(() => copies(s).length === 1, 'the restore has begun');
+    for (const args of [['backup', 'demo'], ['deploy', 'demo', '2.0.0'], ['rollback', 'demo'], ['restore', 'demo'], ['remove', 'demo']]) {
+      const r = s.run(args, '');
+      assert.notStrictEqual(r.status, 0, args.join(' '));
+      assert.match(String(r.stderr), /waiting for another command on demo[^]*still running after 1 seconds; nothing was done/, args.join(' '));
+    }
+    assert.match(String(s.run(['backup', '--all']).stderr), /not backed up: demo$/m); // so health tells
+    assert.strictEqual(s.run(['status', 'demo']).status, 0); // looking needs no turn
+    assert.strictEqual(copies(s).length, 1);
+    assert.doesNotMatch(s.log(), / stop| pull| up | down /);
+
+    const deploy = s.start(['deploy', 'demo', '2.0.0'], { patient: true });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.doesNotMatch(s.log(), / pull/);
+    restore.stdin.end(makeDb(s.root, 'new'));
+    const [a, b] = await Promise.all([restore.ended, deploy.ended]);
+    assert.strictEqual(a.code, 0, a.err);
+    assert.strictEqual(b.code, 0, b.err);
+    assert.match(s.log(), / stop\n[^]* up -d[^]* pull[^]* up -d/); // the whole restore, then the deploy
+    assert.strictEqual(valueIn(path.join(s.data, 'data', 'demo.db')), 'new');
+    assert.deepStrictEqual(tags(s), ['TAG=2.0.0', 'TAG=1.0.0']);
+    assert.strictEqual(s.run(['remove', 'demo']).status, 0); // with a last backup inside its own turn
+    assert.strictEqual(backupsOf(s).length, 1);
+  } finally { s.done(); }
+});
+
+test('a copy of the database left by a command that was killed goes with the next one', { skip: why }, async () => {
+  const s = withDb();
+  try {
+    for (const d of ['.backup-Ab12Cd', '.restore-Ef34Gh', '.other-Ab12Cd']) {
+      fs.mkdirSync(path.join(s.data, d));
+      fs.writeFileSync(path.join(s.data, d, 'demo.db'), 'x');
+    }
+    assert.strictEqual(s.run(['backup', 'demo']).status, 0);
+    assert.deepStrictEqual(copies(s), []);
+    assert.ok(fs.existsSync(path.join(s.data, '.other-Ab12Cd')));
+
+    // kill -9: the program it had started still has the turn, until that ends too. Its input is a fifo, which
+    // stays open then (Node closes a pipe).
+    const fifo = path.join(s.root, 'fifo');
+    spawnSync('mkfifo', [fifo]);
+    const writer = fs.openSync(fifo, 'r+');
+    const reader = fs.openSync(fifo, 'r');
+    const restore = s.start(['restore', 'demo'], { stdin: reader });
+    fs.closeSync(reader);
+    await until(() => copies(s).length === 1, 'the restore has begun');
+    await until(() => fs.existsSync(path.join(s.data, copies(s)[0], 'demo.db')), 'it reads the database');
+    restore.kill('SIGKILL');
+    await until(() => restore.signalCode, 'it is dead');
+    assert.match(String(s.run(['backup', 'demo']).stderr), /still running/);
+    assert.strictEqual(copies(s).length, 1);
+    fs.closeSync(writer);
+    await restore.ended;
+    assert.strictEqual(s.run(['backup', 'demo']).status, 0);
+    assert.deepStrictEqual(copies(s), []);
+    assert.strictEqual(valueIn(path.join(s.data, 'data', 'demo.db')), 'old');
+  } finally { s.done(); }
+});
+
+test('a backup that is told to stop leaves no copy behind', { skip: why }, async () => {
+  const s = withDb();
+  try {
+    const real = spawnSync('bash', ['-c', 'command -v sqlite3'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(s.bin, 'sqlite3'), `#!/bin/bash\n${real} "$@"; r=$?; sleep 0.5; exit $r\n`, { mode: 0o755 });
+    for (const signal of ['SIGTERM', 'SIGHUP']) {
+      const backup = s.start(['backup', 'demo']);
+      await until(() => copies(s).length === 1, 'the backup has begun');
+      backup.kill(signal);
+      await backup.ended;
+      assert.deepStrictEqual(copies(s), [], signal);
+      assert.deepStrictEqual(backupsOf(s), [], signal);
+    }
   } finally { s.done(); }
 });
