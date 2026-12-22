@@ -24,6 +24,11 @@ test('SOA, apex NS and ACME challenges are ignored', () => {
   assert.deepStrictEqual(diff([], current), []);
 });
 
+test('a CNAME or NS at an ACME challenge name is not hidden: it hands out certificates for the name', () => {
+  const current = [rec('_acme-challenge', 'CNAME', ['x.example.org.']), rec('_acme-challenge.www', 'NS', ['ns.example.org.'])];
+  assert.deepStrictEqual(diff([], current).map((c) => `${c.op} ${c.record.name} ${c.record.type}`), ['delete _acme-challenge CNAME', 'delete _acme-challenge.www NS']);
+});
+
 test('mail records are flagged', () => {
   assert.ok(isMail(rec('@', 'MX', ['10 mail.protonmail.ch.'])));
   assert.ok(isMail(rec('protonmail._domainkey', 'CNAME', ['x.'])));
