@@ -14,16 +14,23 @@ if (fs.existsSync(envFile)) {
   }
 }
 
+// Options that take a value: --tag 1.0 or --tag=1.0.
+const VALUES = ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare', 'tag', 'pack', 'file', 'backup'];
+
 function parseArgs(argv) {
   const args = [];
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { args.push(a); continue; }
-    const [k, v] = a.slice(2).split('=');
-    if (v !== undefined) opts[k] = v;
-    else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare', 'tag', 'pack', 'file', 'backup'].includes(k)) opts[k] = argv[++i];
-    else opts[k] = true;
+    const eq = a.indexOf('=');
+    const k = a.slice(2, eq < 0 ? undefined : eq);
+    let v = eq < 0 ? true : a.slice(eq + 1);
+    if (VALUES.includes(k)) {
+      if (v === true && argv[i + 1] && !argv[i + 1].startsWith('--')) v = argv[++i];
+      if (v === true || v === '') throw new Error(`--${k} needs a value`);
+    }
+    opts[k] = v;
   }
   return { args, opts };
 }
