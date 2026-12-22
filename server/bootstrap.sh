@@ -176,12 +176,15 @@ if [ ! -s "$ADMIN_KEYS" ] || [ -z "$(keys "$ADMIN_KEYS" || true)" ]; then
   ADMIN_KEYS="$HERE/authorized_keys"
   echo "WARNING: no key in authorized_keys.admin, so $ADMIN still shares deploy's key. Give $ADMIN its own."
 fi
-for u in deploy "$ADMIN"; do
-  install -d -m 700 -o "$u" -g "$u" "/home/$u/.ssh"
-  if [ "$u" = deploy ]; then keys "$HERE/authorized_keys" | sed 's/^/restrict,pty /'; else keys "$ADMIN_KEYS"; fi > "/home/$u/.ssh/authorized_keys.new"
-  install -m 600 -o "$u" -g "$u" "/home/$u/.ssh/authorized_keys.new" "/home/$u/.ssh/authorized_keys"
-  rm -f "/home/$u/.ssh/authorized_keys.new"
-done
+# put_keys <user> <home>: the keys on stdin become the user's authorized_keys. Written as that user, never
+# as root: the home folder is theirs, so a symlink there (.ssh -> /etc/cron.d) would have root write to, and
+# hand them, whatever it points to.
+put_keys() {
+  runuser -u "$1" -- sh -c 'umask 077; cd "$1" && mkdir -p .ssh && chmod 700 .ssh && cat > .ssh/authorized_keys.new && chmod 600 .ssh/authorized_keys.new && mv -T .ssh/authorized_keys.new .ssh/authorized_keys' sh "$2" \
+    || die "could not write $2/.ssh/authorized_keys as $1 (is .ssh a plain folder of theirs?)"
+}
+keys "$HERE/authorized_keys" | sed 's/^/restrict,pty /' | put_keys deploy /home/deploy
+keys "$ADMIN_KEYS" | put_keys "$ADMIN" "/home/$ADMIN"
 # $ADMIN needs a password for sudo, so a stolen SSH key alone can't become root.
 if ! passwd -S "$ADMIN" | awk '{exit !($2 == "P")}'; then
   [ -t 0 ] || die "$ADMIN has no password yet. Run this with ssh -t so it can ask for one."
@@ -273,12 +276,9 @@ fi
 if [ "$DUO_ON" = yes ]; then
   install -m 755 -o root -g root "$HERE/sbin/sitekeeper-bootstrap" /usr/local/sbin/sitekeeper-bootstrap
   id bootstrap >/dev/null 2>&1 || useradd -m -s /bin/sh bootstrap
-  install -d -m 700 -o bootstrap -g bootstrap /home/bootstrap/.ssh
-  if [ -s "$HERE/authorized_keys.bootstrap" ]; then
+  { if [ -s "$HERE/authorized_keys.bootstrap" ]; then
     keys "$HERE/authorized_keys.bootstrap" | sed 's|^|restrict,command="sudo -n /usr/local/sbin/sitekeeper-bootstrap" |' || true
-  fi > /home/bootstrap/.ssh/authorized_keys.new
-  install -m 600 -o bootstrap -g bootstrap /home/bootstrap/.ssh/authorized_keys.new /home/bootstrap/.ssh/authorized_keys
-  rm -f /home/bootstrap/.ssh/authorized_keys.new
+  fi; } | put_keys bootstrap /home/bootstrap
   echo "bootstrap: $(grep -c . /home/bootstrap/.ssh/authorized_keys || true) key(s)"
   cat > /etc/sudoers.d/bootstrap.new <<'EOF'
 # Written by sitekeeper's bootstrap.sh; edit it there. sitekeeper-bootstrap asks Duo before it runs anything.
@@ -290,7 +290,7 @@ EOF
   SSH_USERS_EXTRA=" bootstrap"
 else
   rm -f /etc/sudoers.d/bootstrap /usr/local/sbin/sitekeeper-bootstrap
-  if [ -d /home/bootstrap/.ssh ]; then : > /home/bootstrap/.ssh/authorized_keys; fi
+  if [ -d /home/bootstrap/.ssh ]; then put_keys bootstrap /home/bootstrap < /dev/null; fi
   SSH_USERS_EXTRA=""
 fi
 
