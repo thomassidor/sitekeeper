@@ -2,8 +2,8 @@
 'use strict';
 // hostctl: the one way to change the hosting platform this repo describes. See README.md.
 
-const path = require('node:path');
 const fs = require('node:fs');
+const { parse } = require('../lib/args');
 
 // Load .env without printing it. Existing environment variables win.
 const envFile = require('../lib/paths').ENV_FILE;
@@ -12,27 +12,6 @@ if (fs.existsSync(envFile)) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
     if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
   }
-}
-
-// Options that take a value: --tag 1.0 or --tag=1.0.
-const VALUES = ['project', 'against', 'server', 'dir', 'from', 'out', 'via', 'to', 'paths', 'compare', 'tag', 'pack', 'file', 'backup'];
-
-function parseArgs(argv) {
-  const args = [];
-  const opts = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) { args.push(a); continue; }
-    const eq = a.indexOf('=');
-    const k = a.slice(2, eq < 0 ? undefined : eq);
-    let v = eq < 0 ? true : a.slice(eq + 1);
-    if (VALUES.includes(k)) {
-      if (v === true && argv[i + 1] && !argv[i + 1].startsWith('--')) v = argv[++i];
-      if (v === true || v === '') throw new Error(`--${k} needs a value`);
-    }
-    opts[k] = v;
-  }
-  return { args, opts };
 }
 
 const commands = {
@@ -50,7 +29,7 @@ const commands = {
   check: require('../lib/commands/check'),
 };
 
-const HELP = `hostctl <command>
+const HELP = `hostctl <command>   (an option a command doesn't have is an error, and nothing is done)
 
   check                     the whole configuration, locally: server.yaml, zones, sites, apps
   doctor                    check that every token in .env is set and works (read-only)
@@ -83,7 +62,8 @@ const HELP = `hostctl <command>
                             (only for a site no longer in sites/; deletes data, so ask the owner first)
   site check <domain> [--paths /,/a/] [--compare live|<url>]   fetch paths as served on the server
   site releases <domain>
-  deploy <domain> --dir <build>   upload changed files as a new release and switch to it
+  deploy <domain> --dir <build> [--dry-run]   upload changed files as a new release and switch to it; --dry-run
+                            shows what it would upload and remove, and the old releases it would delete, and does nothing
   rollback <domain> [--to <release>]
 
   app check                 every server/apps/<app>/compose.yaml in the allowed shape (local)
@@ -101,12 +81,10 @@ const HELP = `hostctl <command>
 `;
 
 (async () => {
-  const [cmd, ...rest] = process.argv.slice(2);
-  if (!cmd || cmd === 'help' || cmd === '--help') return console.log(HELP);
-  const run = commands[cmd];
-  if (!run) throw new Error(`Unknown command "${cmd}". Run: hostctl help`);
-  const { args, opts } = parseArgs(rest);
-  await run(args, opts);
+  // Stops here on an option or argument the command doesn't take (lib/args.js).
+  const { help, cmd, args, opts } = parse(process.argv.slice(2));
+  if (help) return console.log(HELP);
+  await commands[cmd](args, opts);
 })().catch((e) => {
   console.error(`hostctl: ${e.message}`);
   process.exitCode = 1;

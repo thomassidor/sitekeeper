@@ -86,7 +86,9 @@ bin/hostctl site add|config|install|remove|check|releases <domain>
                                            sites/<domain>/site.yaml -> Caddy config (installed via sitekeeper-caddy, validated);
                                            check --paths /,/a/ --compare live compares the server's answers with the live site;
                                            remove --files also deletes /srv/sites/<domain> (site gone from sites/; ask first)
-bin/hostctl deploy <domain> --dir <build>  upload changed files as a new release, verify every file, switch current
+bin/hostctl deploy <domain> --dir <build> [--dry-run]
+                                           upload changed files as a new release, verify every file, switch current;
+                                           --dry-run only shows what it would upload, remove and prune
 bin/hostctl rollback <domain> [--to <release>]
 bin/hostctl app check                      every server/apps/<app>/compose.yaml in the allowed shape (local)
 bin/hostctl app deploy <app> --tag <tag>   pull, start, wait for healthy; back to the old tag if not; then remove
@@ -101,6 +103,8 @@ bin/hostctl app secret <app> <KEY>         value on stdin; set on the server onl
 bin/hostctl status                         same as server status
 ```
 
+- **Options:** `lib/args.js` lists what each command takes. An option (or an argument too many) that a command doesn't take is an error, and nothing is done, so a new option goes in that list and in `hostctl help`. `--help` anywhere only prints the help.
+- **Dry runs:** `deploy --dry-run`. `dns apply`, `server apply` and `app remove` are dry runs until they get `--yes`. No other command has one.
 - **Tokens:** one `HETZNER_TOKEN_<PROJECT>` per Hetzner project in `.env`. Each zone file, and `server.yaml`, names its project.
 - **Settings the server reads itself** (`name`, `timezone`, `admin_user` and `duo_user` in `server.yaml`; `uid`, `sqlite` and `keep_backups` in `app.yaml`): `bootstrap.sh` and `sitekeeper-app` read them with sed, so they're written plainly, `key: value` without quotes. `hostctl check` refuses anything else (`lib/settings.js`).
 - **Stack:** Node 20+, CommonJS, one dependency (`yaml`). No build step. Tests use `node --test`.

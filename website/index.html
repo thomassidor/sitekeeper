@@ -125,8 +125,8 @@ example.com: 1 change(s)
     <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; print the commands that (re)run the bootstrap as root, or, optionally, run it once you approve it in Duo Mobile.</dd>
     <dt><code>hostctl site add|install|check &lt;domain&gt;</code></dt>
     <dd>Write a <code>site.yaml</code>, put its Caddy config on the server, fetch what the server answers.</dd>
-    <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt;</code></dt>
-    <dd>Upload the changed files as a new release, check every one, switch to it. Three releases are kept.</dd>
+    <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt; [--dry-run]</code></dt>
+    <dd>Upload the changed files as a new release, check every one, switch to it. Three releases are kept. <code>--dry-run</code> shows what it would do and changes nothing.</dd>
     <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
     <dd>Switch back to the release before.</dd>
     <dt><code>hostctl app deploy|rollback|status|logs|backup &lt;app&gt;</code></dt>
