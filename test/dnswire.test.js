@@ -1,7 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { buildQuery, parseResponse } = require('../lib/dnswire');
+const dgram = require('node:dgram');
+const net = require('node:net');
+const { buildQuery, parseResponse, query } = require('../lib/dnswire');
 const whois = require('../lib/whois');
 
 // Builds a response to `query` with the given answer records (rdata already encoded).
@@ -60,4 +62,43 @@ test('whois parses .dk and .com records', () => {
   assert.strictEqual(com.registrar, '1API GmbH');
   assert.deepStrictEqual(com.status, ['clientTransferProhibited']);
   assert.deepStrictEqual(com.nameservers, ['ns3.nordicway.dk']);
+});
+
+test('SRV targets are read as names', () => {
+  const rdata = Buffer.concat([Buffer.from([0, 0, 0, 5, 0x01, 0xbb]), Buffer.from([3]), Buffer.from('dav'), Buffer.from([0])]);
+  assert.strictEqual(parseResponse(respond(buildQuery(1, 'example.com', 'SRV'), { answers: [{ type: 33, rdata }] })).answer[0].value, '0 5 443 dav.');
+});
+
+// A name server on 127.0.0.1, UDP and TCP on one port.
+async function nameserver(onUdp, onTcp) {
+  const tcp = net.createServer((sock) => sock.on('data', (d) => onTcp(sock, d)));
+  await new Promise((r) => tcp.listen(0, '127.0.0.1', r));
+  const { port } = tcp.address();
+  const udp = dgram.createSocket('udp4');
+  udp.on('message', (q, from) => udp.send(onUdp(q), from.port, from.address));
+  await new Promise((r) => udp.bind(port, '127.0.0.1', r));
+  return { port, close: () => { udp.close(); tcp.close(); } };
+}
+
+test('an answer cut short over UDP is asked for again over TCP', async () => {
+  const txt = Buffer.concat([Buffer.from([4]), Buffer.from('full')]);
+  const ns = await nameserver((q) => respond(q, { flags: 0x8600 }), (sock, d) => { // 0x0200: truncated
+    const answer = respond(d.subarray(2), { answers: [{ type: 16, rdata: txt }] });
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(answer.length);
+    sock.write(Buffer.concat([len, answer.subarray(0, 9)])); // in two pieces, as TCP may
+    setTimeout(() => sock.write(answer.subarray(9)), 20);
+  });
+  try {
+    const res = await query('example.com', 'TXT', { server: '127.0.0.1', port: ns.port, recursive: false });
+    assert.strictEqual(res.truncated, false);
+    assert.deepStrictEqual(res.answer.map((r) => r.value), ['"full"']);
+  } finally { ns.close(); }
+});
+
+test('an answer that is not DNS is an error, not a crash', async () => {
+  const ns = await nameserver((q) => Buffer.concat([q.subarray(0, 4), Buffer.from('ffffffffffffffff', 'hex'), Buffer.from([0xc0])]), () => {});
+  try {
+    await assert.rejects(query('example.com', 'A', { server: '127.0.0.1', port: ns.port }), /isn't readable DNS/);
+  } finally { ns.close(); }
 });
