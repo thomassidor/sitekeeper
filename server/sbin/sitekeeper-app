@@ -63,7 +63,9 @@ if [ "$cmd" = login ]; then
   host=$app; user=${3:-}
   [[ "$host" =~ ^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$ && "$host" == *.* ]] || die "not a registry host: '$host'"
   [[ "$user" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$ ]] || die "not a user name: '$user'"
-  token=$(head -c 4096 | head -n 1 | tr -d '\r\n')
+  # bash's own read, not head | head: that pipe broke now and then on Ubuntu 26.04 (exit 141).
+  IFS= read -r -n 4096 token || true
+  token=${token//$'\r'/}
   [ -n "$token" ] || die "no token on stdin"
   printable='^[!-~]+$'
   LC_ALL=C; [[ "$token" =~ $printable ]] || die "the token must be printable ASCII without spaces"
