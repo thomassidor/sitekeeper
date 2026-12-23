@@ -86,6 +86,36 @@ if systemctl is-failed --quiet cloud-init-hotplugd.service; then
   systemctl reset-failed cloud-init-hotplugd.service
 fi
 
+log "cloud-init waits until netplan has named the network card"
+# At boot netplan-configure.service renames the card (enp1s0 to eth0 on Hetzner's Ubuntu 26.04) while
+# cloud-init-local.service may be asking for an address on it under the old name. Then cloud-init's services
+# fail and the boot takes 30 seconds longer (canonical/cloud-init issues 7142 and 7210). On Hetzner's image
+# open-vm-tools, purged above, happened to delay cloud-init enough. The drop-in puts the two in order, and
+# settle waits for udev to have done the rename. It works from the next boot on.
+# Failures from before it are cleared once, by the run that installs it; later ones are for health to show.
+cloud_init_after_rename() {
+  local conf="$1/cloud-init-local.service.d/10-sitekeeper.conf" u
+  mkdir -p "${conf%/*}"
+  cat > "$conf.new" <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+[Unit]
+After=netplan-configure.service
+
+[Service]
+ExecStartPre=-/usr/bin/udevadm settle --timeout=10
+EOF
+  if cmp -s "$conf.new" "$conf"; then rm "$conf.new"; return 0; fi
+  mv "$conf.new" "$conf"
+  systemctl daemon-reload
+  for u in cloud-init-main cloud-init-local cloud-init-network cloud-config cloud-final; do
+    if systemctl is-failed --quiet "$u.service"; then
+      echo "  $u.service had failed (journalctl -u $u); its failure is cleared"
+      systemctl reset-failed "$u.service"
+    fi
+  done
+}
+cloud_init_after_rename /etc/systemd/system
+
 log "Time zone (server.yaml's timezone, UTC if none; automatic reboots happen at 04:30 in it)"
 TZ_NAME="$(sed -n 's/^timezone: *\([A-Za-z0-9_+/-]*\).*/\1/p' "$HERE/server.yaml")"
 TZ_NAME="${TZ_NAME:-UTC}"
