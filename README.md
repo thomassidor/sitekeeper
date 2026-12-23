@@ -214,7 +214,7 @@ node sitekeeper/bin/hostctl setup
 |---|---|---|
 | **3. Token** | In Hetzner's Console: make a project, then Security → API tokens → Generate API token, with **Read & Write**. Paste it. It isn't shown, and goes only into `.env`, which git leaves out. | `The token works.` |
 | **4. Keys** | Choose a passphrase for your own SSH key. hostctl's own key gets none: it can only publish sites and apps. | `Made …/.ssh/sitekeeper_admin` |
-| **5. Server** | Order a server: Servers → Add server, **Ubuntu 26.04**, and paste the line it shows under **SSH key**. Press Enter, and pick it from the list. | `Wrote server/server.yaml` |
+| **5. Server** | Order a server: Servers → Add server, **Ubuntu 26.04**, and paste the line it shows under **SSH key**. Press Enter, pick it from the list, and say whether you want daily backups (they cost a fifth of the server's price). | `Wrote server/server.yaml` |
 | **6. Host keys** | Say whether the server is the one it says it is. It explains how to check. | `Wrote server/known_hosts` |
 | **7. Setting up** | Type your key's passphrase, and a few minutes later choose a sudo password. Keep both in your password manager. | `The server is set up` |
 | **8. Firewall and backups** | Read the list and press Enter. | `done + create Cloud Firewall …` |
