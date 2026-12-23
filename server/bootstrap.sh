@@ -8,6 +8,24 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 log() { printf '\n== %s\n' "$*"; }
 die() { echo "bootstrap: $*" >&2; exit 1; }
 keys() { grep -v '^#' "$1" | grep -v '^$'; }
+# setting <key> <pattern>: a setting in server.yaml (lib/settings.js sees to it that sed reads what YAML does).
+setting() { sed -n "s/^$1: *\\($2\\).*/\\1/p" "$HERE/server.yaml"; }
+# has_key <keyring> <fingerprint>
+has_key() { gpg --show-keys --with-colons "$1" 2>/dev/null | grep -q "^fpr:::::::::$2:"; }
+# put_key <whose> <url> <keyring> <fingerprint>: a repository's signing key, only if it is the one pinned here.
+put_key() {
+  curl -fsSL "$2" | gpg --dearmor --yes -o "$3.new"
+  has_key "$3.new" "$4" || die "$1's signing key isn't $4"
+  chmod 644 "$3.new"
+  mv "$3.new" "$3"
+}
+# put_sudoers <name>: the lines on stdin become /etc/sudoers.d/<name>, if visudo takes them.
+put_sudoers() {
+  cat > "/etc/sudoers.d/$1.new"
+  visudo -cqf "/etc/sudoers.d/$1.new" || die "sudoers file did not validate"
+  install -m 440 -o root -g root "/etc/sudoers.d/$1.new" "/etc/sudoers.d/$1"
+  rm -f "/etc/sudoers.d/$1.new"
+}
 
 [ "$(id -u)" = 0 ] || die "run this as root (or with sudo)"
 [ -s "$HERE/authorized_keys" ] || die "$HERE/authorized_keys is missing; copy the whole server/ folder"
@@ -39,19 +57,15 @@ Pin-Priority: -10
 EOF
 if ! command -v caddy >/dev/null; then
   # Caddy from its own repository (Ubuntu's is years behind), its signing key pinned by fingerprint.
-  CADDY_KEY_FPR=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
-  CADDY_KEYRING=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
-  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o "$CADDY_KEYRING.new"
-  gpg --show-keys --with-colons "$CADDY_KEYRING.new" | grep -q "^fpr:::::::::$CADDY_KEY_FPR:" || die "Caddy's signing key isn't $CADDY_KEY_FPR"
-  mv "$CADDY_KEYRING.new" "$CADDY_KEYRING"
-  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
-  chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+  put_key Caddy https://dl.cloudsmith.io/public/caddy/stable/gpg.key /usr/share/keyrings/caddy-stable-archive-keyring.gpg 65760C51EDEA2017CEA2CA15155B6D79CA56EA34
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
+  chmod o+r /etc/apt/sources.list.d/caddy-stable.list
   apt-get update -q
   apt-get install -y -q caddy
 fi
 
 log "Hostname (the name in server.yaml)"
-NAME="$(sed -n 's/^name: *\([a-z0-9-]*\).*/\1/p' "$HERE/server.yaml")"
+NAME="$(setting name '[a-z0-9-]*')"
 [ -n "$NAME" ] || die "no name in $HERE/server.yaml"
 # cloud-init knows the name the server was created with; this keeps it from putting that back at boot.
 cat > /etc/cloud/cloud.cfg.d/99-sitekeeper.cfg <<'EOF'
@@ -117,7 +131,7 @@ EOF
 cloud_init_after_rename /etc/systemd/system
 
 log "Time zone (server.yaml's timezone, UTC if none; automatic reboots happen at 04:30 in it)"
-TZ_NAME="$(sed -n 's/^timezone: *\([A-Za-z0-9_+/-]*\).*/\1/p' "$HERE/server.yaml")"
+TZ_NAME="$(setting timezone '[A-Za-z0-9_+/-]*')"
 TZ_NAME="${TZ_NAME:-UTC}"
 [ -e "/usr/share/zoneinfo/$TZ_NAME" ] || die "unknown time zone \"$TZ_NAME\" in server.yaml"
 [ "$(timedatectl show -p Timezone --value)" = "$TZ_NAME" ] || timedatectl set-timezone "$TZ_NAME"
@@ -190,7 +204,7 @@ for f in /proc/sys/net/ipv4/conf/*/send_redirects; do
 done
 
 # The owner's user: admin_user in server.yaml, admin if not set.
-ADMIN="$(sed -n 's/^admin_user: *\([a-z_][a-z0-9_-]*\).*/\1/p' "$HERE/server.yaml")"
+ADMIN="$(setting admin_user '[a-z_][a-z0-9_-]*')"
 ADMIN="${ADMIN:-admin}"
 [ "$ADMIN" != deploy ] && [ "$ADMIN" != bootstrap ] && [ "$ADMIN" != root ] || die "admin_user can't be $ADMIN"
 log "Users: deploy (hostctl) and $ADMIN (you: sudo with a password)"
@@ -243,20 +257,17 @@ install -d -m 755 -o root -g root /etc/caddy/sites
 log "sudo: deploy may only reload Caddy, and use the helpers for its config, the sites' files and the apps"
 install -m 755 -o root -g root "$HERE/sbin/sitekeeper-caddy" /usr/local/sbin/sitekeeper-caddy
 install -m 755 -o root -g root "$HERE/sbin/sitekeeper-app" /usr/local/sbin/sitekeeper-app
-cat > /etc/sudoers.d/deploy.new <<'EOF'
+put_sudoers deploy <<'EOF'
 # Written by sitekeeper's bootstrap.sh; edit it there.
 deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload caddy, /usr/local/sbin/sitekeeper-caddy, /usr/local/sbin/sitekeeper-site, /usr/local/sbin/sitekeeper-app
 EOF
-visudo -cqf /etc/sudoers.d/deploy.new || die "sudoers file did not validate"
-install -m 440 -o root -g root /etc/sudoers.d/deploy.new /etc/sudoers.d/deploy
-rm -f /etc/sudoers.d/deploy.new
 
 log "Duo (optional, duo_user in server.yaml): bootstrap runs an agent starts wait for approval in Duo Mobile"
 # On: a `bootstrap` user whose keys (authorized_keys.bootstrap) can only `sudo -n sitekeeper-bootstrap`,
 # which runs bootstrap.sh only after duo_user approves a push (the push doesn't name the run).
 # Off (no duo_user): that user gets no keys and no sudo, and the Duo keys are deleted. Nothing else uses
 # Duo: no PAM module, no ForceCommand, and /etc/duo stays as the package has it.
-DUO_USER="$(sed -n 's/^duo_user: *\([A-Za-z0-9._@-]*\).*/\1/p' "$HERE/server.yaml")"
+DUO_USER="$(setting duo_user '[A-Za-z0-9._@-]*')"
 DUO_CONF=/etc/sitekeeper/duo.conf
 DUO_ON=no
 install -d -m 755 -o root -g root /etc/sitekeeper
@@ -264,12 +275,7 @@ if [ -n "$DUO_USER" ]; then
   # Duo's own repository, its signing key pinned by fingerprint.
   DUO_KEY_FPR=D8EC4E2058401AE5578C4B3F4B44CE3DFF696172
   DUO_KEYRING=/usr/share/keyrings/duo-archive-keyring.gpg
-  if ! gpg --show-keys --with-colons "$DUO_KEYRING" 2>/dev/null | grep -q "^fpr:::::::::$DUO_KEY_FPR:"; then
-    curl -fsSL https://duo.com/DUO-GPG-PUBLIC-KEY.asc | gpg --dearmor --yes -o "$DUO_KEYRING.new"
-    gpg --show-keys --with-colons "$DUO_KEYRING.new" | grep -q "^fpr:::::::::$DUO_KEY_FPR:" || die "Duo's signing key isn't $DUO_KEY_FPR"
-    chmod 644 "$DUO_KEYRING.new"
-    mv "$DUO_KEYRING.new" "$DUO_KEYRING"
-  fi
+  has_key "$DUO_KEYRING" "$DUO_KEY_FPR" || put_key Duo https://duo.com/DUO-GPG-PUBLIC-KEY.asc "$DUO_KEYRING" "$DUO_KEY_FPR"
   CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
   echo "deb [arch=amd64 signed-by=$DUO_KEYRING] https://pkg.duosecurity.com/Ubuntu $CODENAME main" > /etc/apt/sources.list.d/duosecurity.list
   if ! command -v login_duo >/dev/null; then
@@ -328,13 +334,10 @@ if [ "$DUO_ON" = yes ]; then
     keys "$HERE/authorized_keys.bootstrap" | sed 's|^|restrict,command="sudo -n /usr/local/sbin/sitekeeper-bootstrap" |' || true
   fi; } | put_keys bootstrap /home/bootstrap
   echo "bootstrap: $(grep -c . /home/bootstrap/.ssh/authorized_keys || true) key(s)"
-  cat > /etc/sudoers.d/bootstrap.new <<'EOF'
+  put_sudoers bootstrap <<'EOF'
 # Written by sitekeeper's bootstrap.sh; edit it there. sitekeeper-bootstrap asks Duo before it runs anything.
 bootstrap ALL=(root) NOPASSWD: /usr/local/sbin/sitekeeper-bootstrap
 EOF
-  visudo -cqf /etc/sudoers.d/bootstrap.new || die "sudoers file did not validate"
-  install -m 440 -o root -g root /etc/sudoers.d/bootstrap.new /etc/sudoers.d/bootstrap
-  rm -f /etc/sudoers.d/bootstrap.new
   SSH_USERS_EXTRA=" bootstrap"
 else
   rm -f /etc/sudoers.d/bootstrap /usr/local/sbin/sitekeeper-bootstrap
@@ -387,7 +390,7 @@ systemctl restart sitekeeper-docker-metadata.service
 iptables -C DOCKER-USER -d 169.254.169.254/32 -j DROP || die "containers can still reach 169.254.169.254 (no rule in DOCKER-USER)"
 
 log "Apps: server/apps/<name> -> /etc/sitekeeper/apps/<name> (root's), data in /srv/apps/<name>/data"
-install -d -m 755 -o root -g root /etc/sitekeeper /etc/sitekeeper/apps /srv/apps
+install -d -m 755 -o root -g root /etc/sitekeeper/apps /srv/apps
 # The apps the configuration has, for sitekeeper-app remove: it refuses these.
 for src in "$HERE"/apps/*/compose.yaml; do
   if [ -f "$src" ]; then basename "$(dirname "$src")"; fi

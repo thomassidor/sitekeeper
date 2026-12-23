@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { changesFor, loadServer } = require('../lib/commands/server');
+const { bootstrapFunction } = require('./bootstrapfunction');
 
 const ANY = ['0.0.0.0/0', '::/0'];
 const rule = (protocol, port) => ({ direction: 'in', protocol, ...(port ? { port } : {}), source_ips: ANY, description: null });
@@ -55,15 +56,13 @@ test('server.yaml loads, and bootstrap.sh reads the same name from it', () => {
 });
 
 test('hostctl check passes on the example configuration', () => {
-  const r = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'hostctl'), 'check'], { encoding: 'utf8', env: { ...process.env, SITEKEEPER_ROOT: path.join(__dirname, '..', 'examples') } });
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'hostctl'), 'check'], { encoding: 'utf8', env: { ...process.env, SITEKEEPER_ROOT: path.join(__dirname, '..', 'examples') } });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /1 zone\(s\), 3 site\(s\).*1 app\(s\): fine/);
 });
 
 test("bootstrap.sh makes cloud-init's hotplug rule skip Docker's devices, once, and leaves a rule it doesn't know alone", { skip: process.platform === 'win32' && 'needs bash and GNU sed' }, () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
-  const fn = src.slice(src.indexOf('hotplug_skip_docker() {'), src.indexOf('\n}\n', src.indexOf('hotplug_skip_docker() {')) + 3);
-  assert.ok(fn.startsWith('hotplug_skip_docker() {') && fn.endsWith('}\n'), 'the function is in bootstrap.sh');
+  const fn = bootstrapFunction('hotplug_skip_docker');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-hotplug-'));
   // the rule as cloud-init 26.2 writes it on a Hetzner server
   const rule = '# Installed by cloud-init due to network hotplug userdata\nACTION!="add", GOTO="cloudinit_end"\n\nSUBSYSTEM=="net", ATTR{address}=="86:*", GOTO="cloudinit_hook"\nGOTO="cloudinit_end"\n\nLABEL="cloudinit_hook"\nSUBSYSTEM=="net", RUN+="/usr/lib/cloud-init/hook-hotplug"\nLABEL="cloudinit_end"\n';
@@ -89,10 +88,7 @@ test("bootstrap.sh makes cloud-init's hotplug rule skip Docker's devices, once, 
 });
 
 test("bootstrap.sh has cloud-init wait for netplan's rename, and clears old failures only when it installs that", { skip: process.platform === 'win32' && 'needs bash' }, () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
-  const start = src.indexOf('cloud_init_after_rename() {');
-  const fn = src.slice(start, src.indexOf('\n}\n', start) + 3);
-  assert.ok(start > 0 && fn.endsWith('}\n'), 'the function is in bootstrap.sh');
+  const fn = bootstrapFunction('cloud_init_after_rename');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-rename-'));
   const calls = path.join(d, 'calls');
   // a stand-in systemctl: cloud-init-main and -network have failed, the others haven't

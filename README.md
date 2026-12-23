@@ -96,7 +96,7 @@ One container per app: an image you publish, a port on 127.0.0.1, its own data f
 
 ### Moving in
 
-`hostctl nordicway export` takes a read-only copy of a cPanel account, and `dns import` turns its zones into YAML. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
+Write your zones as YAML, and `dns verify` compares every record in them on your old nameservers and Hetzner's before you switch. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
 
 </td>
 </tr>
@@ -268,7 +268,7 @@ server/                bootstrap.sh and the root helpers (sbin/); server.yaml, S
 nas/                   the Synology certificate script
 examples/              a zone, sites, server.yaml and an app to copy from (and what the tests use);
                        config-repo/ to start a configuration repo of your own
-docs/                  the mark and the README banners
+docs/                  the README banners
 website/               the project's page (sitekeeper.thomassidor.com): plain HTML and CSS;
                        related/ has the pictures of its Works well with cards (also in this README)
 ```

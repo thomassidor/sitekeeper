@@ -4,7 +4,7 @@ This repo describes and runs a small hosting platform: DNS zones at Hetzner, one
 
 ## Code and configuration
 
-This repo is the code: `bin/hostctl`, `lib/`, `server/bootstrap.sh` and the helpers in `server/sbin/`, tests, `examples/`. The configuration is `dns/`, `sites/`, `server/` (`server.yaml`, `authorized_keys*`, `known_hosts`, `apps/`), `.env` and `exports/`, found in `SITEKEEPER_ROOT` (`lib/paths.js`):
+This repo is the code: `bin/hostctl`, `lib/`, `server/bootstrap.sh` and the helpers in `server/sbin/`, tests, `examples/`. The configuration is `dns/`, `sites/`, `server/` (`server.yaml`, `authorized_keys*`, `known_hosts`, `apps/`) and `.env`, found in `SITEKEEPER_ROOT` (`lib/paths.js`):
 
 - **In this repo** (the default): fill in `server/` and add zones and sites here.
 - **In a configuration repo of the owner's own**, with this repo as a git submodule (for example at `sitekeeper/`). Its `bin/hostctl` sets `SITEKEEPER_ROOT` to itself and runs this repo's (see the README). Then:
@@ -66,13 +66,11 @@ bin/hostctl doctor                         check every token in .env (read-only,
 bin/hostctl health [--quiet]               is everything all right: sites, certificates, domains, DNS, server, backups, NAS
                                            (read-only; exit 1 if not; --quiet prints only problems). What counts as
                                            healthy is in lib/health.js
-bin/hostctl nordicway export               read-only export of a cPanel account to exports/nordicway/<date>/
-bin/hostctl dns import <zone> --project p  write dns/<zone>.yaml from the latest export (local only; apply creates the zone)
 bin/hostctl dns pull <zone>                write Hetzner's current records to dns/<zone>.yaml
 bin/hostctl dns plan [zone]                show what apply would change (all zones if none given)
 bin/hostctl dns apply <zone> [--mail]      push dns/<zone>.yaml to Hetzner
 bin/hostctl dns verify [zone] [--via local|server] [--against ns1,ns2]
-                                           compare every record on the old nameservers and Hetzner's (authoritative answers only;
+                                           compare every record in dns/<zone>.yaml on the old nameservers and Hetzner's (authoritative answers only;
                                            falls back to dig on the server when the local network intercepts DNS)
 bin/hostctl dns lookup <name> [type] [--server s] [--norec]   one DNS question, no dig needed
 bin/hostctl dns delegation <domain>        NS and DS at the registry
@@ -102,7 +100,6 @@ bin/hostctl app remove <app> [--delete-data] [--yes]
                                            and backups stay unless --delete-data: ask first). Without --yes it only shows what goes
 bin/hostctl app secret <app> <KEY>         value on stdin; set on the server only, never printed. Only a name in
                                            secrets: in its app.yaml (a new name: bootstrap first)
-bin/hostctl status                         same as server status
 ```
 
 - **Options:** `lib/args.js` lists what each command takes. An option (or an argument too many) that a command doesn't take is an error, and nothing is done, so a new option goes in that list and in `hostctl help`. `--help` anywhere only prints the help.
