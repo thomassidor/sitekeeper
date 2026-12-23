@@ -33,7 +33,8 @@ function setup() {
   fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, '..', 'nas', 'fetch-backups.sh'), 'utf8').replace(/^CONF_DIR=.*$/m, `CONF_DIR=${p('conf')}`));
   const bin = (name, text) => fs.writeFileSync(p('bin', name), `#!/bin/bash\n${text}\n`, { mode: 0o755 });
   bin('sudo', `[ "$1" = -n ] && shift; shift; SUDO_USER=offsite exec bash ${helper} "$@"`);
-  bin('ssh', `while [ "$1" != offsite@192.0.2.1 ]; do shift; done; shift\n[ ! -e ${p('down')} ] || exit 255\nif [ -e ${p('evil')} ] && [ "$1" = list ]; then cat ${p('evil')}; exit; fi\n`
+  // Without the type of the pinned host key, DSM's ssh asks for another one and refuses the server.
+  bin('ssh', `case " $* " in *' HostKeyAlgorithms=ssh-ed25519 '*) ;; *) exit 255 ;; esac\nwhile [ "$1" != offsite@192.0.2.1 ]; do shift; done; shift\n[ ! -e ${p('down')} ] || exit 255\nif [ -e ${p('evil')} ] && [ "$1" = list ]; then cat ${p('evil')}; exit; fi\n`
     + `if [ -e ${p('cut')} ] && [ "$1" = "$(cat ${p('cut')})" ]; then head -c 100 /dev/zero; exit 1; fi\nSSH_ORIGINAL_COMMAND="$*" exec sh -c '${FORCED}'`);
   bin('date', `[ "$1" != +%Y-%m-%d ] || { cat ${p('today')}; exit; }\nexec ${spawnSync('which', ['date'], { encoding: 'utf8' }).stdout.trim()} "$@"`);
   bin('docker', 'exit 0');
