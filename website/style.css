@@ -96,7 +96,8 @@ h3 { font-size: 1.05rem; margin: 0 0 0.35rem; }
   font: 0.88rem/1.7 var(--mono);
 }
 .term { background: var(--term-bg); color: var(--term-text); border: 1px solid var(--term-bg); }
-.term .p { color: #e2885f; }
+.term .p { color: #e2885f; -webkit-user-select: none; user-select: none; } /* the prompt, left out of a copy */
+.term + p { margin-top: 1.1rem; }
 .term .ok { color: #8fcf9a; }
 
 .code { background: var(--bg-2); color: var(--text); border: 1px solid var(--line); }
