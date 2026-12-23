@@ -86,7 +86,7 @@ dir="$APPS/$app"
 compose() { docker compose --project-name "$app" --project-directory "$dir" -f "$dir/compose.yaml" "$@"; }
 tag_now() { sed -n 's/^TAG=//p' "$dir/.env" 2>/dev/null || true; }
 tag_before() { sed -n 's/^TAG=//p' "$dir/.env.previous" 2>/dev/null || true; }
-container() { { compose ps -q "$app" 2>/dev/null || true; } | head -n 1; }
+container() { { compose ps -q "$app" 2>/dev/null || true; } | sed -n 1p; }
 running() { local id; id=$(container); [ -n "$id" ] && [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" = true ]; }
 
 # This command's turn on app $1, until it ends. The lock is on an open file, which the programs started here
@@ -369,7 +369,8 @@ case "$cmd" in
     # already in secrets.env stays, listed or not.
     names=$(sed -n 's/^secrets: *\[\([^]]*\)\].*/\1/p' "$dir/app.yaml")
     [[ " ${names//,/ } " == *" $key "* ]] || die "$app doesn't allow a secret named $key: add it to secrets: in server/apps/$app/app.yaml and run bootstrap, then set it"
-    value=$(head -c 4096 | head -n 1 | tr -d '\r\n')
+    IFS= read -r -n 4096 value || true # as in login
+    value=${value//$'\r'/}
     [ -n "$value" ] || die "no value on stdin"
     # Plain printable ASCII without $ (compose would read it as a variable), quotes, \ or `.
     printable='^[ -~]+$'; odd='[$"'"'"'`\\]'

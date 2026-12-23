@@ -10,8 +10,10 @@ die() { echo "bootstrap: $*" >&2; exit 1; }
 keys() { grep -v '^#' "$1" | grep -v '^$'; }
 # setting <key> <pattern>: a setting in server.yaml (lib/settings.js sees to it that sed reads what YAML does).
 setting() { sed -n "s/^$1: *\\($2\\).*/\\1/p" "$HERE/server.yaml"; }
+# In this file, what reads a pipe reads all of it (no "| head", no "| grep -q"): with pipefail, one that stops
+# early fails the writer now and then, and the run with it.
 # has_key <keyring> <fingerprint>
-has_key() { gpg --show-keys --with-colons "$1" 2>/dev/null | grep -q "^fpr:::::::::$2:"; }
+has_key() { gpg --show-keys --with-colons "$1" 2>/dev/null | grep "^fpr:::::::::$2:" > /dev/null; }
 # put_key <whose> <url> <keyring> <fingerprint>: a repository's signing key, only if it is the one pinned here.
 put_key() {
   curl -fsSL "$2" | gpg --dearmor --yes -o "$3.new"
@@ -55,7 +57,7 @@ apt-get install -y -q docker.io docker-compose-v2 sqlite3
 # qemu-guest-agent stays: it's the agent for KVM, which Hetzner's image installs.
 unused=""
 for p in snapd open-vm-tools multipath-tools at; do
-  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" && unused="$unused $p"
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep "install ok installed" > /dev/null && unused="$unused $p"
 done
 [ -z "$unused" ] || apt-get purge -y -q $unused
 cat > /etc/apt/preferences.d/sitekeeper-no-snapd <<'EOF'
@@ -305,7 +307,7 @@ if [ -n "$DUO_USER" ]; then
   # they never pass through hostctl. Kept in duo.conf (root only); later runs keep them.
   # Nothing saved yet on the first run: no file, so empty (and not a failed pipeline, which set -e
   # and pipefail would turn into a silent exit before the keys are asked for).
-  duo_get() { [ -r "$DUO_CONF" ] || return 0; sed -n "s/^$1 *= *//p" "$DUO_CONF" | head -n 1; }
+  duo_get() { [ -r "$DUO_CONF" ] || return 0; sed -n "s/^$1 *= *//p" "$DUO_CONF" | sed -n 1p; }
   DUO_IKEY="$(duo_get ikey)" DUO_SKEY="$(duo_get skey)" DUO_HOST="$(duo_get host)"
   if [ -z "$DUO_SKEY" ] && [ -t 0 ]; then
     echo "Duo isn't set up. From Duo's Admin Panel (Applications -> your UNIX Application), or Enter to skip:"
@@ -386,7 +388,7 @@ else
   systemctl restart docker
 fi
 systemctl enable --now docker >/dev/null
-if id -nG deploy | tr ' ' '\n' | grep -qx docker; then gpasswd -d deploy docker; fi
+if [[ " $(id -nG deploy) " = *" docker "* ]]; then gpasswd -d deploy docker; fi
 # Containers may not reach Hetzner's metadata service (169.254.169.254): it hands out the server's
 # details and any user data it was created with. DOCKER-USER is the chain Docker leaves to us; this
 # runs after each start of dockerd (PartOf), and adds the rule only if it isn't there.
@@ -623,7 +625,7 @@ log "What tonight's unattended upgrade would take (dry run, changes nothing)"
 unattended-upgrade --dry-run -v 2>&1 | grep -iE 'Allowed origins|caddy|conffile|Packages that will be upgraded' | cut -c1-300 || echo "(nothing to upgrade, or check /var/log/unattended-upgrades)"
 
 log "Upgrade schedule (lists, then the upgrade, then the 04:30 reboot if one is needed)"
-systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | head -3
+systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | sed -n 1,3p
 
 log "Done"
 echo "deploy and $ADMIN can log in with their keys; root can't."
