@@ -12,7 +12,7 @@ What `hostctl setup` does, in its order. You can do some of these yourself and l
    mkdir -p dns sites server
    cp sitekeeper/server/server.yaml sitekeeper/server/authorized_keys* sitekeeper/server/known_hosts server/
    ```
-2. **The token.** A line `HETZNER_TOKEN_SITES=<token>` in `.env`, readable only by you (`chmod 600 .env`). `SITES` is the project's name in `server.yaml` and the zone files (`project: sites`); each Hetzner project has a token of its own. `bin/hostctl doctor` checks them, and lists your zones and servers.
+2. **The token.** A line `HETZNER_TOKEN_SITES=<token>` in `.env`, readable only by you (`chmod 600 .env`). `SITES` is the project's name in `server.yaml` and the zone files (`project: sites`); each Hetzner project has a token of its own. A token reaches everything in its project, so keep your zones in another project than the server (`project: dns`, `HETZNER_TOKEN_DNS`): then the token that changes DNS can't delete the server. `bin/hostctl doctor` checks them, and lists your zones and servers.
 3. **The keys.**
    ```
    ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_deploy    # hostctl's
@@ -23,7 +23,7 @@ What `hostctl setup` does, in its order. You can do some of these yourself and l
 5. **Its host keys.** `bin/hostctl server trust` shows them and pins them in `server/known_hosts`.
 6. **Bootstrap.** `bin/hostctl server bootstrap --first` sets the server up as root, asks for a sudo password for your own user and turns root's login off. Every later time it's `--run`. `bin/hostctl server bootstrap` prints the same as `scp` and `ssh` commands.
 7. **Firewall, protection and backups.** `bin/hostctl server plan`, then `bin/hostctl server apply --yes`.
-8. **DNS.** `bin/hostctl dns add <domain>`, or `dns pull <zone> --project sites` for a zone that is at Hetzner already. Then `dns plan <domain>` and `dns apply <domain> --yes`, with `--mail` if it has mail records. Without `--yes` nothing is sent.
+8. **DNS.** `bin/hostctl dns add <domain> --project dns`, or `dns pull <zone> --project dns` for a zone that is at Hetzner already. Then `dns plan <domain>` and `dns apply <domain> --yes`, with `--mail` if it has mail records. Without `--yes` nothing is sent.
 9. **The site.**
    ```
    bin/hostctl site add <domain>                  # writes sites/<domain>/site.yaml

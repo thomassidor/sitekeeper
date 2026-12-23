@@ -20,10 +20,10 @@ p.add_argument('--slow', type=int, default=60, help='how long bootstrap may take
 o = p.parse_args()
 
 DOMAIN = 'my-example.com'
-TOKEN, READ_ONLY = 'a1' * 32, 'b2' * 32
+TOKEN, READ_ONLY, DNS_TOKEN = 'a1' * 32, 'b2' * 32, 'c3' * 32
 STATE = os.environ['FIRSTSETUP_STATE']
 state = {
-    'token': TOKEN, 'readOnlyToken': READ_ONLY, 'servers': [], 'firewalls': [], 'zones': [], 'switched': False,
+    'token': TOKEN, 'readOnlyToken': READ_ONLY, 'dnsToken': DNS_TOKEN, 'servers': [], 'firewalls': [], 'zones': [], 'switched': False,
     'before': [
         {'name': DOMAIN, 'type': 'A', 'values': ['192.0.2.80']},
         {'name': f'www.{DOMAIN}', 'type': 'CNAME', 'values': [f'{DOMAIN}.']},
@@ -136,6 +136,8 @@ talk += [
     (r'The server is set up, and hostctl gets in', None),
     (r'turn on Hetzner backups[\s\S]*create Cloud Firewall[\s\S]*Go ahead\?', 'y'),
     (r'Domain \(like example.com\): ', f'https://www.{DOMAIN}/'),
+    (r"second project's token[^\n]*: ", DNS_TOKEN),
+    (r'Saved in \.env as HETZNER_TOKEN_DNS', None),
     (r'192\.0\.2\.80[\s\S]*Kept from[\s\S]*old-host[\s\S]*_domainkey[\s\S]*Go ahead\?', 'y'),
     (r'Folder \(Enter', ''),
     (r'Live: release', None),
@@ -173,7 +175,7 @@ if REAL:
 # Nothing secret where git would take it, and no second key or token after all those runs.
 status = subprocess.run(['git', 'status', '--short', '--ignored', '-uall'], cwd=o.folder, capture_output=True, text=True).stdout
 assert '!! .env\n' in status, status
-assert open(os.path.join(o.folder, '.env')).read() == f'HETZNER_TOKEN_SITES={TOKEN}\n'
+assert open(os.path.join(o.folder, '.env')).read() == f'HETZNER_TOKEN_SITES={TOKEN}\nHETZNER_TOKEN_DNS={DNS_TOKEN}\n'
 assert os.stat(os.path.join(o.folder, '.env')).st_mode & 0o777 == 0o600
 for f in ('authorized_keys', 'authorized_keys.admin'):
     assert open(os.path.join(o.folder, 'server', f)).read().count('\nssh-ed25519 ') == 1, f

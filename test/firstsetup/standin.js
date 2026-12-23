@@ -24,7 +24,10 @@ if (FILE) {
     const [, , a, id, b, name, type, , action] = decodeURIComponent(u.pathname).split('/');
     const given = body ? JSON.parse(body) : {};
     const token = headers.Authorization.replace('Bearer ', '');
-    if (![s.token, s.readOnlyToken].includes(token)) return refuse(401, 'unauthorized');
+    if (![s.token, s.readOnlyToken, s.dnsToken].includes(token)) return refuse(401, 'unauthorized');
+    // Two projects: the server's, and one that holds only zones.
+    if (method === 'POST' && a === 'zones' && given.name && token !== s.dnsToken) throw new Error('a zone in the server\'s project');
+    if (a !== 'zones' && id && token === s.dnsToken) throw new Error('the DNS token used for the server');
     if (method !== 'GET' && token === s.readOnlyToken) return refuse(403, 'forbidden');
     const done = (more) => { save(s); return answer(201, { action: { id: 1, status: 'success', command: 'x' }, ...more }); };
     const server = s.servers.find((x) => String(x.id) === id);

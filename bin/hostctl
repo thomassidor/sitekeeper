@@ -34,7 +34,7 @@ const HELP = `hostctl <command>   (an option a command doesn't have is an error,
                             goes on where it was when run again; --check only says what is done and what comes next
 
   check                     the whole configuration, locally: server.yaml, zones, sites, apps
-  doctor                    check that every token in .env is set and works (read-only)
+  doctor                    check every token in .env: does it work, can it write (changes nothing)
 
   health [--quiet]          is everything all right: sites, certificates, domains, DNS, server, backups, NAS
                             (read-only; exit code 1 if not; --quiet prints only what isn't)

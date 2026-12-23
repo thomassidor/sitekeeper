@@ -109,7 +109,7 @@ Records live next to the code that pushes them, with comments that say why they'
 ```yaml
 # dns/example.com.yaml
 zone: example.com
-project: sites
+project: dns
 ttl: 3600
 records:
   # Docs, on the same server.
@@ -218,7 +218,7 @@ node sitekeeper/bin/hostctl setup
 | **6. Host keys** | Say whether the server is the one it says it is. It explains how to check. | `Wrote server/known_hosts` |
 | **7. Setting up** | Type your key's passphrase, and a few minutes later choose a sudo password. Keep both in your password manager. | `The server is set up` |
 | **8. Firewall and backups** | Read the list and press Enter. | `done + create Cloud Firewall …` |
-| **9. Domain** | Give your domain, read the DNS records and press Enter. Nothing changes for visitors yet. | `created zone …` |
+| **9. Domain** | Give your domain. Paste a token from a second Hetzner project, so the token for DNS can't delete the server, or press Enter to do without. Then read the DNS records and press Enter. Nothing changes for visitors yet. | `created zone …` |
 | **10. Site** | Give the folder with your site (it has an `index.html`), or press Enter for a first page. | `Live: release …` |
 
 ### 3. Point your domain at it
@@ -263,6 +263,8 @@ Anything else: `bin/hostctl health` looks at every part and names what's off.
 **Another site.** For a new domain, `bin/hostctl dns add <domain>`, then `dns plan`, `dns apply <domain> --yes` (`--mail` too if it has mail records) and the nameservers. Then `site add`, `deploy`, `site install` and, once the DNS is there, `site live`. For a subdomain, add a CNAME to the zone file you have, and take the `www` alias out of its `site.yaml`.
 
 **Keep your folder safe.** `git add -A`, `git commit -m "My setup"`, and push it to a **private** repository. `.env` and your SSH keys aren't in it: keep the token and a copy of `~/.ssh/sitekeeper_*` in your password manager or another safe place.
+
+**A token that can do less.** With your domains in a project of their own, the server's token only needs to write when `server apply` does. Make a read-only one in the server's project, put it in `.env` as `HETZNER_TOKEN_SITES`, and delete the old one in the Console. `bin/hostctl doctor` shows what each token can do.
 
 **From another computer.** Clone your repository with `git clone --recurse-submodules`, run `npm ci --prefix sitekeeper`, and copy `.env` and the `~/.ssh/sitekeeper_*` files there. `bin/hostctl setup --check` says whether anything is missing.
 

@@ -65,7 +65,7 @@ bin/hostctl setup [--check]                the first setup, from an empty folder
 bin/hostctl check                          the whole configuration, locally (server.yaml, zones, sites, apps), and what clashes in it
                                            (a port, uid or site name used twice, a CNAME next to other records); run it after
                                            changing any of it
-bin/hostctl doctor                         check every token in .env (read-only, never prints them)
+bin/hostctl doctor                         check every token in .env: does it work, can it write (changes nothing, never prints them)
 bin/hostctl health [--quiet]               is everything all right: sites, certificates, domains, DNS, server, backups, NAS
                                            (read-only; exit 1 if not; --quiet prints only problems). What counts as
                                            healthy is in lib/health.js
@@ -113,7 +113,8 @@ bin/hostctl app secret <app> <KEY>         value on stdin; set on the server onl
 
 - **Options:** `lib/args.js` lists what each command takes. An option (or an argument too many) that a command doesn't take is an error, and nothing is done, so a new option goes in that list and in `hostctl help`. `--help` anywhere only prints the help.
 - **Dry runs:** `deploy --dry-run`. `dns apply`, `server apply` and `app remove` are dry runs until they get `--yes`. No other command has one.
-- **Tokens:** one `HETZNER_TOKEN_<PROJECT>` per Hetzner project in `.env`. Each zone file, and `server.yaml`, names its project.
+- **Tokens:** one `HETZNER_TOKEN_<PROJECT>` per Hetzner project in `.env`. Each zone file, and `server.yaml`, names its project. A token reaches everything in its project, so a write token for the server's project can delete the server and its backups. With the zones in another project, the server's token can be read-only: `health`, `server status` and `server plan` need no more. Only `server apply` writes: for that, the owner puts a write token in `.env` and deletes it afterwards.
+- **Moving a zone to another project:** only the source project's owner can, in the Hetzner Console (the zone's three dots > Transfer to Project); the API can't. Then change `project:` in its file at once and run `dns plan`, which should show no changes. Until the file is changed, never `dns apply` it: hostctl looks in the old project, finds no zone and would make a new one there.
 - **Settings the server reads itself** (`name`, `timezone`, `admin_user` and `duo_user` in `server.yaml`; `uid`, `sqlite`, `keep_backups` and `secrets` in `app.yaml`): `bootstrap.sh` and `sitekeeper-app` read them with sed, so they're written plainly, `key: value` on one line without quotes. `hostctl check` refuses anything else (`lib/settings.js`).
 - **Stack:** Node 20+, CommonJS, one dependency (`yaml`). No build step. Tests use `node --test`.
 - **Checks on GitHub** (`.github/workflows/checks.yml`), on each pull request: the tests on Linux and Windows, and the whole first setup on a fresh Ubuntu 26.04 machine (`test/firstsetup/vm.sh`): `drive.py` types the answers, bootstrap.sh and the deploys are real, Hetzner's API and DNS are stand-ins (`standin.js`). `node --test` does the same with a stand-in server too. What setup asks is in README's "Set one up", on the website and in `drive.py`: change them together.
