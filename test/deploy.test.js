@@ -287,7 +287,7 @@ test('an upload the server stops early is an error that says why', { skip }, () 
     const path0 = process.env.PATH;
     fs.writeFileSync(path.join(s.bin, 'ssh'), '#!/bin/bash\necho "no route" >&2\nexit 255\n', { mode: 0o755 });
     process.env.PATH = `${s.bin}:${path0}`;
-    try { assert.throws(() => runWithInput('cat', 'x'.repeat(5e6), { host: 'x' }), /on the server: no route/); } finally { process.env.PATH = path0; }
+    try { assert.throws(() => runWithInput('cat', 'x'.repeat(5e6)), /on the server: no route/); } finally { process.env.PATH = path0; }
   } finally { s.done(); }
 });
 
@@ -313,9 +313,9 @@ test('dig is asked about wildcard names, quoted', { skip }, () => {
     fs.writeFileSync(path.join(s.bin, 'dig'), '#!/bin/bash\nprintf ";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\\n;; flags: qr aa; QUERY: 1\\n;; ANSWER SECTION:\\n%s. 60 IN A 203.0.113.10\\n" "${@: -2:1}"\n', { mode: 0o755 });
     process.env.PATH = `${s.bin}:${path0}`;
     const { ask } = require('../lib/remotedig');
-    const [r] = ask([{ server: 'ns.example.net', name: '*.example.com', type: 'A' }], 'x');
+    const [r] = ask([{ server: 'ns.example.net', name: '*.example.com', type: 'A' }]);
     assert.deepStrictEqual(r.answer.map((a) => a.name), ['*.example.com.']);
-    assert.throws(() => ask([{ server: 'ns.example.net', name: "x'y", type: 'A' }], 'x'), /refusing/);
+    assert.throws(() => ask([{ server: 'ns.example.net', name: "x'y", type: 'A' }]), /refusing/);
   } finally { process.env.PATH = path0; s.done(); }
 });
 
