@@ -268,7 +268,7 @@ server/                bootstrap.sh and the root helpers (sbin/); server.yaml, S
 nas/                   the Synology certificate script
 examples/              a zone, sites, server.yaml and an app to copy from (and what the tests use);
                        config-repo/ to start a configuration repo of your own
-docs/                  the mark and the README banners
+docs/                  the README banners
 website/               the project's page (sitekeeper.thomassidor.com): plain HTML and CSS;
                        related/ has the pictures of its Works well with cards (also in this README)
 ```
