@@ -10,8 +10,10 @@ die() { echo "bootstrap: $*" >&2; exit 1; }
 keys() { grep -v '^#' "$1" | grep -v '^$'; }
 # setting <key> <pattern>: a setting in server.yaml (lib/settings.js sees to it that sed reads what YAML does).
 setting() { sed -n "s/^$1: *\\($2\\).*/\\1/p" "$HERE/server.yaml"; }
+# In this file, what reads a pipe reads all of it (no "| head", no "| grep -q"): with pipefail, one that stops
+# early fails the writer now and then, and the run with it.
 # has_key <keyring> <fingerprint>
-has_key() { gpg --show-keys --with-colons "$1" 2>/dev/null | grep -q "^fpr:::::::::$2:"; }
+has_key() { gpg --show-keys --with-colons "$1" 2>/dev/null | grep "^fpr:::::::::$2:" > /dev/null; }
 # put_key <whose> <url> <keyring> <fingerprint>: a repository's signing key, only if it is the one pinned here.
 put_key() {
   curl -fsSL "$2" | gpg --dearmor --yes -o "$3.new"
@@ -35,7 +37,16 @@ chmod +x "$HERE"/sbin/*
 export DEBIAN_FRONTEND=noninteractive
 
 log "Packages"
-apt-get update -q
+# A server's first minutes: cloud-init is still at it, and Ubuntu's own first update holds apt's locks.
+if command -v cloud-init >/dev/null; then timeout 300 cloud-init status --wait >/dev/null 2>&1 || true; fi
+apt-get() { command apt-get -o DPkg::Lock::Timeout=300 "$@"; }
+tries=0
+until apt-get update -q; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 10 ] || die "apt-get update keeps failing (see above)"
+  echo "apt is busy or a mirror didn't answer; again in 15 seconds"
+  sleep 15
+done
 apt-get install -y -q ufw unattended-upgrades bind9-dnsutils curl ca-certificates gnupg
 # Apps (server/apps/): Ubuntu's Docker and compose plugin, so unattended-upgrades patches them like
 # the rest; sqlite3 for the apps' nightly database backups.
@@ -46,7 +57,7 @@ apt-get install -y -q docker.io docker-compose-v2 sqlite3
 # qemu-guest-agent stays: it's the agent for KVM, which Hetzner's image installs.
 unused=""
 for p in snapd open-vm-tools multipath-tools at; do
-  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" && unused="$unused $p"
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep "install ok installed" > /dev/null && unused="$unused $p"
 done
 [ -z "$unused" ] || apt-get purge -y -q $unused
 cat > /etc/apt/preferences.d/sitekeeper-no-snapd <<'EOF'
@@ -133,6 +144,8 @@ cloud_init_after_rename /etc/systemd/system
 log "Time zone (server.yaml's timezone, UTC if none; automatic reboots happen at 04:30 in it)"
 TZ_NAME="$(setting timezone '[A-Za-z0-9_+/-]*')"
 TZ_NAME="${TZ_NAME:-UTC}"
+# A name from before a city was renamed (Asia/Calcutta) is in a package of its own; many computers still give those.
+[ -e "/usr/share/zoneinfo/$TZ_NAME" ] || apt-get install -y -q tzdata-legacy || true
 [ -e "/usr/share/zoneinfo/$TZ_NAME" ] || die "unknown time zone \"$TZ_NAME\" in server.yaml"
 [ "$(timedatectl show -p Timezone --value)" = "$TZ_NAME" ] || timedatectl set-timezone "$TZ_NAME"
 
@@ -209,7 +222,10 @@ ADMIN="${ADMIN:-admin}"
 [ "$ADMIN" != deploy ] && [ "$ADMIN" != bootstrap ] && [ "$ADMIN" != root ] || die "admin_user can't be $ADMIN"
 log "Users: deploy (hostctl) and $ADMIN (you: sudo with a password)"
 id deploy >/dev/null 2>&1 || useradd -m -s /bin/bash deploy
-id "$ADMIN" >/dev/null 2>&1 || useradd -m -s /bin/bash "$ADMIN"
+# Ubuntu's cloud image has a group "admin" already, and useradd won't make a user of that name without being told to use it.
+if ! id "$ADMIN" >/dev/null 2>&1; then
+  if getent group "$ADMIN" >/dev/null; then useradd -m -s /bin/bash -g "$ADMIN" "$ADMIN"; else useradd -m -s /bin/bash "$ADMIN"; fi
+fi
 usermod -aG sudo "$ADMIN"
 # deploy: commands only. `restrict` turns off port, agent and X11 forwarding and ~/.ssh/rc;
 # `pty` gives back a terminal for an interactive look.
@@ -232,8 +248,13 @@ keys "$ADMIN_KEYS" | put_keys "$ADMIN" "/home/$ADMIN"
 # $ADMIN needs a password for sudo, so a stolen SSH key alone can't become root.
 if ! passwd -S "$ADMIN" | awk '{exit !($2 == "P")}'; then
   [ -t 0 ] || die "$ADMIN has no password yet. Run this with ssh -t so it can ask for one."
-  echo "Choose a sudo password for $ADMIN (you'll type it when running bootstrap later):"
-  passwd "$ADMIN"
+  echo "Choose a sudo password for $ADMIN (you'll type it when running bootstrap later; nothing shows as you type):"
+  tries=0
+  until passwd "$ADMIN"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 3 ] || die "no password chosen. Nothing is lost: run bootstrap again"
+    echo "Once more:"
+  done
 fi
 
 log "Sites: /srv/sites/<domain>/{releases,current}, root's; deploy uploads to /srv/uploads"
@@ -286,7 +307,7 @@ if [ -n "$DUO_USER" ]; then
   # they never pass through hostctl. Kept in duo.conf (root only); later runs keep them.
   # Nothing saved yet on the first run: no file, so empty (and not a failed pipeline, which set -e
   # and pipefail would turn into a silent exit before the keys are asked for).
-  duo_get() { [ -r "$DUO_CONF" ] || return 0; sed -n "s/^$1 *= *//p" "$DUO_CONF" | head -n 1; }
+  duo_get() { [ -r "$DUO_CONF" ] || return 0; sed -n "s/^$1 *= *//p" "$DUO_CONF" | sed -n 1p; }
   DUO_IKEY="$(duo_get ikey)" DUO_SKEY="$(duo_get skey)" DUO_HOST="$(duo_get host)"
   if [ -z "$DUO_SKEY" ] && [ -t 0 ]; then
     echo "Duo isn't set up. From Duo's Admin Panel (Applications -> your UNIX Application), or Enter to skip:"
@@ -367,7 +388,7 @@ else
   systemctl restart docker
 fi
 systemctl enable --now docker >/dev/null
-if id -nG deploy | tr ' ' '\n' | grep -qx docker; then gpasswd -d deploy docker; fi
+if [[ " $(id -nG deploy) " = *" docker "* ]]; then gpasswd -d deploy docker; fi
 # Containers may not reach Hetzner's metadata service (169.254.169.254): it hands out the server's
 # details and any user data it was created with. DOCKER-USER is the chain Docker leaves to us; this
 # runs after each start of dockerd (PartOf), and adds the rule only if it isn't there.
@@ -410,7 +431,7 @@ for src in "$HERE"/apps/*/; do
   if ! out=$(TAG=check docker compose --project-directory "/etc/sitekeeper/apps/$app" -f "/etc/sitekeeper/apps/$app/compose.yaml" --env-file /dev/null config -q 2>&1); then
     echo "$out" >&2; die "$app: compose.yaml did not validate"
   fi
-  echo "$app: installed (start it with hostctl app deploy $app <tag>)"
+  echo "$app: installed (start it with hostctl app deploy $app --tag <tag>)"
 done
 for src in /etc/sitekeeper/apps/*/; do
   app=$(basename "$src")
@@ -543,12 +564,18 @@ else
     put_back
     die "the new Caddyfile did not validate; the old config is back and Caddy was not touched"
   fi
+  # Its admin API answers with the configuration it runs, and it answers visitors if that has a live site: on a
+  # new server, without one, it listens on no port yet.
+  caddy_answers() {
+    local running
+    running="$(curl -s --max-time 10 --unix-socket /run/caddy/admin.sock http://localhost/config/)" && [ -n "$running" ] || return 1
+    [[ "$running" != *'":443"'* ]] || curl -s -o /dev/null --max-time 10 http://127.0.0.1/
+  }
   # A restart, not a reload: the admin API moves and the service settings change (about a second
   # without answers; certificates come from disk).
   systemctl daemon-reload
   if ! systemctl restart caddy || ! sleep 2 || ! systemctl is-active -q caddy \
-     || [ ! -S /run/caddy/admin.sock ] \
-     || ! curl -s -o /dev/null --max-time 10 http://127.0.0.1/; then
+     || ! caddy_answers; then
     journalctl -u caddy -n 20 --no-pager >&2 || true
     put_back
     systemctl restart caddy
@@ -598,7 +625,7 @@ log "What tonight's unattended upgrade would take (dry run, changes nothing)"
 unattended-upgrade --dry-run -v 2>&1 | grep -iE 'Allowed origins|caddy|conffile|Packages that will be upgraded' | cut -c1-300 || echo "(nothing to upgrade, or check /var/log/unattended-upgrades)"
 
 log "Upgrade schedule (lists, then the upgrade, then the 04:30 reboot if one is needed)"
-systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | head -3
+systemctl list-timers apt-daily.timer apt-daily-upgrade.timer --no-pager | sed -n 1,3p
 
 log "Done"
 echo "deploy and $ADMIN can log in with their keys; root can't."

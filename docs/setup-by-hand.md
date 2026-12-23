@@ -1,0 +1,90 @@
+# Setting up by hand
+
+[`hostctl setup`](../README.md#set-one-up) takes you from nothing to a first site. Here is the same as separate commands, plus what it doesn't ask about. Commands run in your own folder, which has sitekeeper in `sitekeeper/`.
+
+## The steps
+
+What `hostctl setup` does, in its order. You can do some of these yourself and leave the rest to it: it takes what it finds.
+
+1. **The folder.** Copy the files a configuration needs:
+   ```
+   cp -r sitekeeper/examples/config-repo/. .
+   mkdir -p dns sites server
+   cp sitekeeper/server/server.yaml sitekeeper/server/authorized_keys* sitekeeper/server/known_hosts server/
+   ```
+2. **The token.** A line `HETZNER_TOKEN_SITES=<token>` in `.env`, readable only by you (`chmod 600 .env`). `SITES` is the project's name in `server.yaml` and the zone files (`project: sites`); each Hetzner project has a token of its own. A token reaches everything in its project, so keep your zones in another project than the server (`project: dns`, `HETZNER_TOKEN_DNS`): then the token that changes DNS can't delete the server. `bin/hostctl doctor` checks them, and lists your zones and servers.
+3. **The keys.**
+   ```
+   ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_deploy    # hostctl's
+   ssh-keygen -t ed25519 -f ~/.ssh/sitekeeper_admin           # yours, with a passphrase
+   ```
+   Add `sitekeeper_deploy.pub` to `server/authorized_keys`, and `sitekeeper_admin.pub` to `server/authorized_keys.admin`. (Yours is named after `admin_user`. If you give hostctl's a passphrase, ssh-agent has to hold it.)
+4. **The server.** Order it with `sitekeeper_admin.pub` as its SSH key, and fill in `server/server.yaml` from what `bin/hostctl doctor` lists: name, id, type, location and addresses. The other settings are explained in the file.
+5. **Its host keys.** `bin/hostctl server trust` shows them and pins them in `server/known_hosts`.
+6. **Bootstrap.** `bin/hostctl server bootstrap --first` sets the server up as root, asks for a sudo password for your own user and turns root's login off. Every later time it's `--run`. `bin/hostctl server bootstrap` prints the same as `scp` and `ssh` commands.
+7. **Firewall, protection and backups.** `bin/hostctl server plan`, then `bin/hostctl server apply --yes`.
+8. **DNS.** `bin/hostctl dns add <domain> --project dns`, or `dns pull <zone> --project dns` for a zone that is at Hetzner already. Then `dns plan <domain>` and `dns apply <domain> --yes`, with `--mail` if it has mail records. Without `--yes` nothing is sent.
+9. **The site.**
+   ```
+   bin/hostctl site add <domain>                  # writes sites/<domain>/site.yaml
+   bin/hostctl deploy <domain> --dir <folder>
+   bin/hostctl site install <domain>              # a preview, only on the server itself
+   bin/hostctl site check <domain>
+   ```
+10. **Nameservers.** `bin/hostctl dns verify <domain>` if the domain is in use, then switch at the registrar. `bin/hostctl dns delegation <domain>` shows what the registry has.
+11. **Live.** `bin/hostctl site live <domain>` checks that the DNS points at the server, writes `live: true` and waits for https to answer.
+
+`bin/hostctl check` validates the whole configuration locally, and says what isn't filled in. Run it after any change.
+
+## Moving a site that is in use
+
+To have no gap, move in two steps. First switch the nameservers with every record as it is, the old server's address included (put it in `dns/<domain>.yaml` in place of your server's), once `dns verify` shows no differences. Meanwhile deploy the site and leave it in preview: `site check <domain> --compare live` compares it with the old one. Then put your server's address in the file, `dns apply`, and `site live` when it has arrived. Going back is one `dns apply`.
+
+A domain whose token lives somewhere less trusted, such as a NAS at home, belongs in a Hetzner project of its own.
+
+## A new server in place of the old one
+
+For when the server is gone and there is no image to restore.
+
+1. Order a new one with your own key (`~/.ssh/sitekeeper_admin.pub`), and put its id, type, location and addresses in `server/server.yaml`. Take the old server's lines out of `server/known_hosts`.
+2. `bin/hostctl server trust`, `server bootstrap --first`, `server apply --yes`.
+3. Put the new addresses in the files in `dns/`, then `dns plan` and `dns apply <zone> --yes`.
+4. For each site: `deploy` (unless it's an app or a redirect) and `site install`.
+5. For each app: `app secret` for its secrets, `app deploy <app> --tag <tag>`, and `app restore <app> --file <db>` if you have a copy of its database.
+
+## Apps
+
+Copy `sitekeeper/examples/server/apps/tallykeeper` to `server/apps/<name>/` and change it to your app. Set `app_registry` in `server.yaml`, run the bootstrap, then `bin/hostctl app deploy <name> --tag <tag>`, and add a site with `type: app`.
+
+The server pulls images without a login. For a private image, make a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`) and give it to the server once: `bin/hostctl app login <user>`, with the token on stdin. It's kept in root's Docker config there (mode 600) and only pulls use it.
+
+For the server's status as JSON, copy `sitekeeper/examples/sites/status.example.com` (see [the README](../README.md#the-servers-status-as-json)).
+
+## In sitekeeper's own folder
+
+Your configuration can also live in a clone of sitekeeper itself: `dns/`, `sites/`, `server/` and `.env` have their places there, and `bin/hostctl` works the same. Then updating is a merge, and your setup sits next to public code, so a folder of your own is the better choice.
+
+## Let an agent start the bootstrap
+
+An agent can run the bootstrap while you're away from a terminal, but only after you approve it on your phone with [Duo](https://duo.com) (Duo Free is enough).
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant S as Server
+  participant P as Your phone (Duo Mobile)
+  A->>S: hostctl server bootstrap --duo (sends server/)
+  S-->>A: run 1a2b…: waiting for approval
+  S->>P: push "Are you logging in to UNIX Application?"
+  P-->>S: approve
+  S->>S: run bootstrap.sh as root
+```
+
+Denied, unanswered, or Duo unreachable: nothing runs. To set it up:
+
+- In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application".
+- Set `duo_user:` in `server/server.yaml` to that user's name.
+- On the agent's machine, make a key (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
+- Run the bootstrap yourself once (`--run`). It installs Duo Unix and asks for the application's keys and API hostname, which stay on the server.
+
+The `bootstrap` key can start this one command and nothing else, and only one run can wait for approval at a time. The push doesn't say which run it is (Duo Mobile shows only the application, time and user), so approving one trusts whoever controls the agent's machine, which chooses what is sent. Approve only a run you just asked for, and deny any push you didn't expect: someone else has the key. The run's fingerprint (the start of the bundle's sha256) is printed and logged on the server (`/var/log/sitekeeper-bootstrap.log`) to tell runs apart afterwards. To turn it off, remove `duo_user` and bootstrap again.

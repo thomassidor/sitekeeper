@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { sshBinary, keyArgs, explain, OPTS } = require('../lib/ssh');
+const { sshBinary, keyArgs, explain, options, EXAMPLE_IPV4 } = require('../lib/ssh');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sk-ssh-'));
 
@@ -32,9 +32,11 @@ test('a refused key comes with advice; other errors are left alone', () => {
   assert.match(explain('deploy@x: Permission denied (publickey).'), /ssh-add ~\/\.ssh\/sitekeeper_deploy/);
   assert.strictEqual(explain(' other \n'), 'other');
   assert.strictEqual(explain(undefined), '');
+  assert.match(explain(`ssh: connect to host ${EXAMPLE_IPV4} port 22: Connection timed out`), /hostctl setup/);
+  assert.match(explain('No ED25519 host key is known for 198.51.100.7 and you have requested strict checking.\nHost key verification failed.'), /hostctl server trust/);
 });
 
 test('ssh never asks questions and trusts only the pinned host keys', () => {
-  for (const o of ['BatchMode=yes', 'StrictHostKeyChecking=yes']) assert.ok(OPTS.includes(o), o);
-  assert.ok(OPTS.some((o) => /^UserKnownHostsFile=".*server\/known_hosts"$/.test(o)));
+  for (const o of ['BatchMode=yes', 'StrictHostKeyChecking=yes']) assert.ok(options().includes(o), o);
+  assert.ok(options().some((o) => /^UserKnownHostsFile=".*server\/known_hosts"$/.test(o)));
 });
