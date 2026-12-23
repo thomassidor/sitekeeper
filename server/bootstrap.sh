@@ -562,12 +562,18 @@ else
     put_back
     die "the new Caddyfile did not validate; the old config is back and Caddy was not touched"
   fi
+  # Its admin API answers with the configuration it runs, and it answers visitors if that has a live site: on a
+  # new server, without one, it listens on no port yet.
+  caddy_answers() {
+    local running
+    running="$(curl -s --max-time 10 --unix-socket /run/caddy/admin.sock http://localhost/config/)" && [ -n "$running" ] || return 1
+    [[ "$running" != *'":443"'* ]] || curl -s -o /dev/null --max-time 10 http://127.0.0.1/
+  }
   # A restart, not a reload: the admin API moves and the service settings change (about a second
   # without answers; certificates come from disk).
   systemctl daemon-reload
   if ! systemctl restart caddy || ! sleep 2 || ! systemctl is-active -q caddy \
-     || [ ! -S /run/caddy/admin.sock ] \
-     || ! curl -s -o /dev/null --max-time 10 http://127.0.0.1/; then
+     || ! caddy_answers; then
     journalctl -u caddy -n 20 --no-pager >&2 || true
     put_back
     systemctl restart caddy
