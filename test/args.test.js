@@ -46,7 +46,7 @@ test('help wherever it is asked for, and unknown commands', () => {
   for (const argv of [[], ['help'], ['--help'], ['-h'], ['deploy', 'example.com', '--dir', 'dist', '--help'], ['app', '-h']]) assert.deepStrictEqual(parse(argv), { help: true });
   assert.throws(() => line('deplyo example.com'), /Unknown command "deplyo"/);
   assert.throws(() => line('constructor'), /Unknown command/);
-  assert.throws(() => line('dns aply example.com --yes'), /usage: hostctl dns import\|pull\|plan\|apply/);
+  assert.throws(() => line('dns aply example.com --yes'), /usage: hostctl dns pull\|plan\|apply/);
   assert.throws(() => line('app'), /usage: hostctl app check\|deploy/);
 });
 

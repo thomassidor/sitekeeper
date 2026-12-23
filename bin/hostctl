@@ -19,11 +19,9 @@ const commands = {
   doctor: require('../lib/commands/doctor'),
   whois: require('../lib/commands/whois'),
   server: require('../lib/commands/server'),
-  status: (args, opts) => require('../lib/commands/server')(['status'], opts),
   site: (a, o) => require('../lib/commands/site').site(a, o),
   deploy: (a, o) => require('../lib/commands/site').deploy(a, o),
   rollback: (a, o) => require('../lib/commands/site').rollback(a, o),
-  nordicway: require('../lib/commands/nordicway'),
   health: require('../lib/commands/health'),
   app: require('../lib/commands/app'),
   check: require('../lib/commands/check'),
@@ -37,8 +35,6 @@ const HELP = `hostctl <command>   (an option a command doesn't have is an error,
   health [--quiet]          is everything all right: sites, certificates, domains, DNS, server, backups, NAS
                             (read-only; exit code 1 if not; --quiet prints only what isn't)
 
-  dns import <zone> --project <name> [--from <export dir>] [--force]
-                            write dns/<zone>.yaml from a cPanel export (local only)
   dns pull <zone> [--project <name>]
   dns plan [zone]
   dns apply <zone> [--mail] [--yes]
@@ -48,13 +44,11 @@ const HELP = `hostctl <command>   (an option a command doesn't have is an error,
   dns delegation <domain>   NS and DS records at the registry (the parent zone)
   whois <domain> [--raw]
 
-  nordicway export [--out dir]   read-only export of a cPanel account to exports/nordicway/<date>/
   server status | plan | apply [--yes]   the server at Hetzner vs server/server.yaml (backups, Cloud Firewall)
   server bootstrap [--run | --duo | --pack <file>]   print the commands you run to set up the server as root;
                             --run does it in one login (as the admin user, in a terminal);
                             --pack writes server/ as the server gets it, for doing it by hand;
                             --duo runs it with the bootstrap key once duo_user approves it in Duo Mobile (optional)
-  status                    same as server status
   site add <domain>         write sites/<domain>/site.yaml (live: false)
   site config <domain>      print the Caddy config site.yaml generates
   site install <domain>     put that config on the server (shape-checked and validated there, then reloaded)
