@@ -179,7 +179,8 @@ run(HOSTCTL + ['rollback', DOMAIN], [(r'live release', None)])
 
 if REAL:
     # Root is locked out now; later changes go through admin and the sudo password.
-    run(HOSTCTL + ['server', 'bootstrap', '--first'], [(r'Enter passphrase for key[^\n]*: ', PASS), (r'Permission denied[\s\S]*server bootstrap --run', None)], code=1)
+    # (No passphrase is asked for: the server says no to the key itself.)
+    run(HOSTCTL + ['server', 'bootstrap', '--first'], [(r'Permission denied[\s\S]*server bootstrap --run', None)], code=1)
     run(HOSTCTL + ['server', 'bootstrap', '--run'], [(r'Enter passphrase for key[^\n]*: ', PASS), (r'(?i)\[sudo[^\n]*: ', SUDO), (r"deploy and admin can log in with their keys; root can't", None)])
 
 # Nothing secret where git would take it, and no second key or token after all those runs.
