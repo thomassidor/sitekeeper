@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bin/hostctl help)",
+      "Bash(bin/hostctl setup --check)",
+      "Bash(bin/hostctl check)",
+      "Bash(bin/hostctl doctor)",
+      "Bash(bin/hostctl health:*)",
+      "Bash(bin/hostctl whois:*)",
+      "Bash(bin/hostctl dns lookup:*)",
+      "Bash(bin/hostctl dns delegation:*)",
+      "Bash(bin/hostctl dns plan:*)",
+      "Bash(bin/hostctl dns verify:*)",
+      "Bash(bin/hostctl server status)",
+      "Bash(bin/hostctl server plan)",
+      "Bash(bin/hostctl site config:*)",
+      "Bash(bin/hostctl site check:*)",
+      "Bash(bin/hostctl site releases:*)",
+      "Bash(bin/hostctl app check)",
+      "Bash(bin/hostctl app status:*)",
+      "Bash(git status)",
+      "Bash(git diff:*)"
+    ],
+    "ask": [
+      "Bash(bin/hostctl dns apply:*)",
+      "Bash(bin/hostctl server apply:*)",
+      "Bash(bin/hostctl server bootstrap:*)",
+      "Bash(bin/hostctl site install:*)",
+      "Bash(bin/hostctl site live:*)",
+      "Bash(bin/hostctl site remove:*)",
+      "Bash(bin/hostctl deploy:*)",
+      "Bash(bin/hostctl rollback:*)",
+      "Bash(bin/hostctl app deploy:*)",
+      "Bash(bin/hostctl app rollback:*)",
+      "Bash(bin/hostctl app restore:*)",
+      "Bash(bin/hostctl app remove:*)",
+      "Bash(git push:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(~/.ssh/sitekeeper_admin)",
+      "Read(~/.ssh/sitekeeper_deploy)",
+      "Read(~/.ssh/sitekeeper_bootstrap)",
+      "Bash(bin/hostctl server bootstrap --first:*)",
+      "Bash(bin/hostctl server bootstrap --run:*)",
+      "Bash(bin/hostctl server trust:*)",
+      "Bash(ssh root@*)"
+    ]
+  }
+}

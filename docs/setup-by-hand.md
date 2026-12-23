@@ -78,7 +78,7 @@ An app is one container on your server: an image from a registry of yours, with 
    ```
    Then `site install`, `site check` and `site live`, as for any site.
 
-**A new version** is `app deploy <app> --tag <new tag>`. If it doesn't become healthy, the old one is started again. `app rollback <app>` goes back later on.
+**A new version** is `app deploy <app> --tag <new tag>`. If more than one person or agent deploys, look at `app status <app>` right before: someone may have put a newer one there. If it doesn't become healthy, the old one is started again. `app rollback <app>` goes back later on.
 
 If a version changes the database so that the old one can't read it, run `app backup <app>` just before the deploy. `app status <app>` lists the backups. The way back is then the backup and the old version in one command:
 
@@ -126,13 +126,33 @@ To turn it off, empty `server/authorized_keys.offsite` and run the bootstrap.
 
 What the app had before is moved into its backups folder on the server, so a wrong choice can be undone. To look at a copy without touching the app, open the `.db` file with `sqlite3`.
 
+## A certificate for a NAS
+
+A NAS at home usually gets its certificate over port 80, which then has to be open to the internet. `nas/install-acme.sh` gets one from Let's Encrypt through DNS instead, so no port has to be open. It's for a Synology NAS with DSM 7, where a daily task then renews it.
+
+1. **A project of its own.** The NAS keeps a token that can change its domain's DNS, so give that domain a Hetzner project with nothing else in it: a stolen token then reaches neither your sites nor the server. Use a domain that is only for home. Make a token there with **Read & Write** for `.env` (`HETZNER_TOKEN_HOME` for a project named `home`), and a second one for the NAS.
+2. **The domain's DNS at Hetzner.** `bin/hostctl dns add <domain> --project home` writes its file. Take out the records that point the domain and `www` at your server, then go on as in [steps 8 and 10](#the-steps). If it has a CAA record, that must allow `letsencrypt.org`.
+3. **A description for the certificate.** In DSM: Control Panel > Security > Certificate, select the one your services use, and edit its description, for example to the domain's name. The script finds the certificate by it and replaces that one, so each service keeps the certificate it has been given.
+4. **Run the script** on the NAS, as root. DSM needs SSH turned on for this (Control Panel > Terminal & SNMP), and a user who is an administrator:
+   ```
+   ssh <you>@<nas> "cat > install-acme.sh" < sitekeeper/nas/install-acme.sh
+   ssh -t <you>@<nas> sudo sh install-acme.sh "<description>" "*.home.example"
+   ```
+   It asks for the NAS's token, which isn't shown, and waits a few minutes for the DNS. Several names go in the same quotes, with spaces between. `*.home.example` covers every name right under the domain, but not `home.example` itself, and keeps the names of your services out of the public lists of certificates.
+5. **Renewal.** Make a daily task that runs the command it prints, as root: Control Panel > Task Scheduler > Create > Scheduled Task > User-defined script. Run it once now: it ends at once, since nothing is due.
+6. **Close port 80** in your router, if it was open for the old certificate. Turn SSH off again if you don't use it.
+
+To change the names, run the script again. For a new service, make a reverse proxy entry in DSM (Control Panel > Login Portal > Advanced), give it this certificate, and add its name to your router's own DNS. It needs no public record.
+
+If a name in one of your zones is a CNAME to the NAS's `synology.me` name, `bin/hostctl health` checks its certificate too (from a computer at home), and that ports 80, 443 and 5001 there don't answer the internet.
+
 ## In sitekeeper's own folder
 
 Your configuration can also live in a clone of sitekeeper itself: `dns/`, `sites/`, `server/` and `.env` have their places there, and `bin/hostctl` works the same. Then updating is a merge, and your setup sits next to public code, so a folder of your own is the better choice.
 
 ## Let an agent start the bootstrap
 
-An agent can run the bootstrap while you're away from a terminal, but only after you approve it on your phone with [Duo](https://duo.com) (Duo Free is enough).
+An agent can run the bootstrap while you're away from a terminal, but only after you approve it on your phone with [Duo](https://duo.com).
 
 ```mermaid
 sequenceDiagram
@@ -148,9 +168,13 @@ sequenceDiagram
 
 Denied, unanswered, or Duo unreachable: nothing runs. To set it up:
 
-- In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application".
+- In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application". Give the user access to that application: without it Duo refuses each run and sends no push.
 - Set `duo_user:` in `server/server.yaml` to that user's name.
 - On the agent's machine, make a key (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
 - Run the bootstrap yourself once (`--run`). It installs Duo Unix and asks for the application's keys and API hostname, which stay on the server.
 
 The `bootstrap` key can start this one command and nothing else, and only one run can wait for approval at a time. The push doesn't say which run it is (Duo Mobile shows only the application, time and user), so approving one trusts whoever controls the agent's machine, which chooses what is sent. Approve only a run you just asked for, and deny any push you didn't expect: someone else has the key. The run's fingerprint (the start of the bundle's sha256) is printed and logged on the server (`/var/log/sitekeeper-bootstrap.log`) to tell runs apart afterwards. To turn it off, remove `duo_user` and bootstrap again.
+
+**No push on your phone?** Open Duo Mobile and refresh it: a push sometimes waits there. If the run says that Duo refused, the user has no access to the application, or isn't enrolled.
+
+**What Duo costs.** A new account starts as a 30-day trial of a paid edition, and becomes [Duo Free](https://duo.com/editions-and-pricing) (up to 10 users) by itself. Duo doesn't say outright that Free covers a push for the UNIX Application, so try a run once the trial has ended, and leave the paid extras, such as Verified Push, off. `--run` works without Duo.

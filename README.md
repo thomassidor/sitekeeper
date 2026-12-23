@@ -112,7 +112,7 @@ HTTPS certificates come and renew by themselves. A site is static, an app, a dom
 
 ### Moving in
 
-`dns add` writes a domain's zone file, with the records it visibly has now. Before you switch, `dns verify` compares every record in the file on the old nameservers and Hetzner's. `nas/install-acme.sh` gives a Synology NAS a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
+`dns add` writes a domain's zone file, with the records it visibly has now. Before you switch, `dns verify` compares every record in the file on the old nameservers and Hetzner's. `nas/install-acme.sh` [gives a Synology NAS](docs/setup-by-hand.md#a-certificate-for-a-nas) a Let's Encrypt certificate through Hetzner DNS, so port 80 can stay closed at home.
 
 </td>
 </tr>
@@ -216,6 +216,7 @@ Fix what the message says and run setup again: it starts from how things are, an
 | `Permission denied` in step 7 | The server was ordered without the key. Delete it (it's empty), and order one with the key setup shows. To have setup ask again, copy `sitekeeper/server/server.yaml` over `server/server.yaml` and `sitekeeper/server/known_hosts` over `server/known_hosts`. |
 | `bootstrap ended with exit …` | The lines above it say why. It's safe to repeat. |
 | `goes to …, not (only) to your server` | The new DNS isn't seen everywhere yet, or a record still has the old address. Wait, then try again. |
+| Your browser can't find a new address, but others can | Your router or computer still remembers that it didn't exist. That passes, often within the hour; a phone off the wifi shows it at once. |
 | `doesn't answer properly yet` | Caddy has no certificate yet, and keeps trying. Look again in ten minutes. |
 
 Anything else: `bin/hostctl health` looks at every part and names what's off.
@@ -225,6 +226,8 @@ Anything else: `bin/hostctl health` looks at every part and names what's off.
 **Change your site.** `bin/hostctl deploy <domain> --dir <folder>` uploads what changed. `bin/hostctl rollback <domain>` goes back to the version before.
 
 **Another site.** For a new domain, `bin/hostctl dns add <domain>`, then `dns plan`, `dns apply <domain> --yes` (`--mail` too if it has mail records) and the nameservers. Then `site add`, `deploy`, `site install` and, once the DNS is there, `site live`. For a subdomain, add a CNAME to the zone file you have, and take the `www` alias out of its `site.yaml`. For a domain that only sends visitors to another, use [`type: redirect`](docs/settings.md#sitesdomainsiteyaml).
+
+**Look after it.** `bin/hostctl health --quiet` prints only what's wrong. Run it once a week, or have a scheduled task or your agent do it: it ends with exit code 1 if there is something. And turn on two-factor login where someone could take it all over: at Hetzner, at your registrar, at your mail provider, and where your repositories are.
 
 **Keep your folder safe.** `git add -A`, `git commit -m "My setup"`, and push it to a **private** repository. `.env` and your SSH keys aren't in it: keep the token and a copy of `~/.ssh/sitekeeper_*` in your password manager or another safe place.
 
@@ -240,7 +243,7 @@ Anything else: `bin/hostctl health` looks at every part and names what's off.
 
 **An app.** A small service in a container, next to your sites: [how to add one](docs/setup-by-hand.md#apps).
 
-**More:** [every setting](docs/settings.md) · [every step as a command of its own](docs/setup-by-hand.md) · [the server's status as JSON](docs/status-json.md) · [letting an agent start the bootstrap](docs/setup-by-hand.md#let-an-agent-start-the-bootstrap) · `bin/hostctl help`
+**More:** [every setting](docs/settings.md) · [every step as a command of its own](docs/setup-by-hand.md) · [the server's status as JSON](docs/status-json.md) · [a certificate for a NAS](docs/setup-by-hand.md#a-certificate-for-a-nas) · [letting an agent start the bootstrap](docs/setup-by-hand.md#let-an-agent-start-the-bootstrap) · `bin/hostctl help`
 
 ## The commands
 
@@ -284,6 +287,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 - 🟠 **Plan before apply.** DNS changes are shown as a plan, and mail records are applied only after an explicit approval.
 - 🟠 **A short leash for the deploy user.** Its key is `restrict`ed (no tunnels or forwarding), and it may sudo only `systemctl reload caddy` and the helpers for Caddy, the sites' files and the apps. Host keys are pinned in the repo.
 - 🟠 **The person keeps the keys.** Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.
+- 🟠 **Permissions that match.** `setup` writes a `.claude/settings.json` for Claude Code in your folder: it may look without asking, has to ask before it changes DNS, the server, a site or an app, and may not read `.env`.
 - 🟠 **Root only with the person's approval.** Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile. The push doesn't say which run it is, so approving it trusts the agent's machine.
 
 ## The server's status as JSON

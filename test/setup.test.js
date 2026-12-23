@@ -10,6 +10,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const YAML = require('yaml');
 const { describeServer, withToken, writeFolder } = require('../lib/commands/setup');
+const { COMMANDS } = require('../lib/args');
 const { setup, skip } = require('./standinserver');
 
 const REPO = path.join(__dirname, '..');
@@ -44,7 +45,20 @@ test('the folder gets the files it lacks, and none of those it has is touched', 
   assert.strictEqual(fs.readFileSync(path.join(d, 'CLAUDE.md'), 'utf8'), 'mine\n');
   assert.match(fs.readFileSync(path.join(d, '.gitignore'), 'utf8'), /^\.env$/m);
   if (process.platform !== 'win32') assert.ok(fs.statSync(path.join(d, 'bin', 'hostctl')).mode & 0o100, 'executable');
+  assert.ok(wrote.includes('README.md') && wrote.includes('.claude/settings.json'), wrote.join());
   assert.deepStrictEqual(writeFolder(d), []);
+});
+
+test("the agent's permissions name commands that exist, and let none that changes anything run unasked", () => {
+  const { allow, ask, deny } = JSON.parse(fs.readFileSync(path.join(REPO, 'examples', 'config-repo', '.claude', 'settings.json'), 'utf8')).permissions;
+  const commands = (rules) => rules.map((r) => /^Bash\(bin\/hostctl (.+?)(?::\*)?\)$/.exec(r)?.[1]).filter(Boolean);
+  const nameOf = (c) => Object.keys(COMMANDS).find((n) => c === n || c.startsWith(`${n} `));
+  for (const c of commands([...allow, ...ask, ...deny])) assert.ok(c === 'help' || nameOf(c), c);
+  const looks = ['setup', 'check', 'doctor', 'health', 'whois', 'dns lookup', 'dns delegation', 'dns plan', 'dns verify', 'server status', 'server plan',
+    'site config', 'site check', 'site releases', 'app check', 'app status'];
+  for (const c of commands(allow).filter((x) => x !== 'help')) assert.ok(looks.includes(nameOf(c)), `${c} is allowed`);
+  assert.ok(allow.includes('Bash(bin/hostctl setup --check)') && !allow.some((r) => /setup(?! --check\))/.test(r)), 'setup only looks');
+  assert.ok(deny.includes('Read(./.env)'));
 });
 
 test('hostctl can be run after a clone', () => {
