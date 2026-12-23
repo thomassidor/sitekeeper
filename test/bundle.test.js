@@ -16,7 +16,8 @@ function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'sk-bundle-')); }
 test('server/ packs small enough for one ssh command, with scripts executable', () => {
   const { files, tar } = bundle.pack(SERVER);
   const names = files.map((f) => f.name);
-  for (const n of ['bootstrap.sh', 'sbin/sitekeeper-caddy', 'authorized_keys', 'authorized_keys.admin', 'authorized_keys.bootstrap', 'sbin/sitekeeper-bootstrap', 'known_hosts', 'server.yaml']) assert.ok(names.includes(n), n);
+  for (const n of ['bootstrap.sh', 'sbin/sitekeeper-caddy', 'authorized_keys', 'authorized_keys.admin', 'authorized_keys.bootstrap', 'sbin/sitekeeper-bootstrap', 'server.yaml']) assert.ok(names.includes(n), n);
+  assert.ok(!names.includes('known_hosts'), 'the server has no use for its own pinned keys');
   assert.strictEqual(files.find((f) => f.name === 'bootstrap.sh').mode, 0o755);
   assert.strictEqual(files.find((f) => f.name === 'sbin/sitekeeper-caddy').mode, 0o755);
   assert.strictEqual(files.find((f) => f.name === 'authorized_keys').mode, 0o644);
