@@ -15,6 +15,7 @@ if (fs.existsSync(envFile)) {
 }
 
 const commands = {
+  setup: (a, o) => require('../lib/commands/setup')(a, o),
   dns: require('../lib/commands/dns'),
   doctor: require('../lib/commands/doctor'),
   whois: require('../lib/commands/whois'),
@@ -29,12 +30,17 @@ const commands = {
 
 const HELP = `hostctl <command>   (an option a command doesn't have is an error, and nothing is done)
 
+  setup [--check]           from nothing to a first site that is live, step by step: asks for what it needs, and
+                            goes on where it was when run again; --check only says what is done and what comes next
+
   check                     the whole configuration, locally: server.yaml, zones, sites, apps
   doctor                    check that every token in .env is set and works (read-only)
 
   health [--quiet]          is everything all right: sites, certificates, domains, DNS, server, backups, NAS
                             (read-only; exit code 1 if not; --quiet prints only what isn't)
 
+  dns add <domain> [--project <name>]   write dns/<domain>.yaml: the domain and www at your server, plus the records
+                            it visibly has now (mail and so on)
   dns pull <zone> [--project <name>]
   dns plan [zone]
   dns apply <zone> [--mail] [--yes]
@@ -45,13 +51,17 @@ const HELP = `hostctl <command>   (an option a command doesn't have is an error,
   whois <domain> [--raw]
 
   server status | plan | apply [--yes]   the server at Hetzner vs server/server.yaml (backups, Cloud Firewall)
-  server bootstrap [--run | --duo | --pack <file>]   print the commands you run to set up the server as root;
-                            --run does it in one login (as the admin user, in a terminal);
+  server trust              pin a new server's host keys in server/known_hosts, once you say they're right (in a terminal)
+  server bootstrap [--first | --run | --duo | --pack <file>]   print the commands you run to set up the server as root;
+                            --first does it on a new server, in one login as root with your own key (in a terminal);
+                            --run does it every later time, as the admin user;
                             --pack writes server/ as the server gets it, for doing it by hand;
                             --duo runs it with the bootstrap key once duo_user approves it in Duo Mobile (optional)
   site add <domain>         write sites/<domain>/site.yaml (live: false)
   site config <domain>      print the Caddy config site.yaml generates
   site install <domain>     put that config on the server (shape-checked and validated there, then reloaded)
+  site live <domain>        put it on its real address: checks that its DNS points at the server, writes live: true,
+                            installs it and waits for https to answer
   site remove <domain> [--files]   take its config off the server; --files also deletes /srv/sites/<domain>
                             (only for a site no longer in sites/; deletes data, so ask the owner first)
   site check <domain> [--paths /,/a/] [--compare live|<url>]   fetch paths as served on the server
