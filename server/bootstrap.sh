@@ -219,7 +219,7 @@ done
 # The owner's user: admin_user in server.yaml, admin if not set.
 ADMIN="$(setting admin_user '[a-z_][a-z0-9_-]*')"
 ADMIN="${ADMIN:-admin}"
-[ "$ADMIN" != deploy ] && [ "$ADMIN" != bootstrap ] && [ "$ADMIN" != root ] || die "admin_user can't be $ADMIN"
+[ "$ADMIN" != deploy ] && [ "$ADMIN" != bootstrap ] && [ "$ADMIN" != offsite ] && [ "$ADMIN" != root ] || die "admin_user can't be $ADMIN"
 log "Users: deploy (hostctl) and $ADMIN (you: sudo with a password)"
 id deploy >/dev/null 2>&1 || useradd -m -s /bin/bash deploy
 # Ubuntu's cloud image has a group "admin" already, and useradd won't make a user of that name without being told to use it.
@@ -364,6 +364,25 @@ else
   rm -f /etc/sudoers.d/bootstrap /usr/local/sbin/sitekeeper-bootstrap
   if [ -d /home/bootstrap/.ssh ]; then put_keys bootstrap /home/bootstrap < /dev/null; fi
   SSH_USERS_EXTRA=""
+fi
+
+log "Copies elsewhere (optional, authorized_keys.offsite): keys that can only fetch the apps' backups"
+# For a machine of the owner's (nas/fetch-backups.sh). Whoever takes over this server can't reach the copies there.
+if [ -s "$HERE/authorized_keys.offsite" ] && [ -n "$(keys "$HERE/authorized_keys.offsite" || true)" ]; then
+  id offsite >/dev/null 2>&1 || useradd -m -s /bin/sh offsite
+  # Not quoted, so sh splits the command in words, but it never runs what is in them.
+  keys "$HERE/authorized_keys.offsite" | sed 's|^|restrict,command="sudo -n /usr/local/sbin/sitekeeper-app offsite $SSH_ORIGINAL_COMMAND" |' | put_keys offsite /home/offsite
+  put_sudoers offsite <<'EOF'
+# Written by sitekeeper's bootstrap.sh; edit it there.
+offsite ALL=(root) NOPASSWD: /usr/local/sbin/sitekeeper-app offsite *
+EOF
+  install -d -m 755 -o root -g root /etc/sitekeeper/offsite
+  SSH_USERS_EXTRA="$SSH_USERS_EXTRA offsite"
+  echo "on"
+else
+  rm -rf /etc/sudoers.d/offsite /etc/sitekeeper/offsite
+  if [ -d /home/offsite/.ssh ]; then put_keys offsite /home/offsite < /dev/null; fi
+  echo "off"
 fi
 
 log "Docker: published ports on 127.0.0.1 only, no new privileges, deploy not in the docker group"
@@ -594,7 +613,7 @@ ufw allow 80/tcp >/dev/null
 ufw allow 443 >/dev/null
 ufw --force enable >/dev/null
 
-log "SSH: keys only, no root, only deploy and $ADMIN (and bootstrap with Duo), no X11 or agent forwarding"
+log "SSH: keys only, no root, only deploy and $ADMIN (and bootstrap with Duo, and offsite), no X11 or agent forwarding"
 # put_sshd <file>: the settings on stdin become <file>, if sshd takes its whole config with them. If not, the
 # file that was there comes back (or none, if there was none) and the run stops before the reload: a config
 # sshd refuses would keep everyone out from its next start. (sshd reads only *.conf in the folder.)

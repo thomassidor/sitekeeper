@@ -105,7 +105,7 @@ HTTPS certificates come and renew by themselves. A site is static, an app, a dom
 
 ### One health check
 
-`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, backups (the server's, and how old each app's newest one is), and a Synology NAS if you have one. Exit code 1 if anything is off. Between runs, the server writes its own state (CPU, memory, disk, network, load, services, updates, apps) as JSON every minute, for [a dashboard to poll](docs/status-json.md).
+`hostctl health` looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, backups (the server's, and how old each app's newest one is, also the one kept elsewhere), and a Synology NAS if you have one. Exit code 1 if anything is off. Between runs, the server writes its own state (CPU, memory, disk, network, load, services, updates, apps) as JSON every minute, for [a dashboard to poll](docs/status-json.md).
 
 </td>
 <td valign="top">
@@ -234,7 +234,7 @@ Anything else: `bin/hostctl health` looks at every part and names what's off.
 
 **Update.** The server updates itself every night. For sitekeeper: `git submodule update --remote sitekeeper`, `npm ci --prefix sitekeeper`, `bin/hostctl check`, then commit. If `sitekeeper/server/` changed, run `bin/hostctl server bootstrap --run` as well (`git -C sitekeeper log --oneline -5 -- server` shows its latest changes). When in doubt, run it: it's safe to repeat.
 
-**Back up.** Hetzner keeps seven daily images of the server if you said yes to that. Your folder describes everything but the sites' files (keep their source) and the apps' data, which is backed up every night on the server itself.
+**Back up.** Hetzner keeps seven daily images of the server if you said yes to that. Your folder describes everything but the sites' files (keep their source) and the apps' data, which is backed up every night on the server itself. A NAS or another machine of yours can [fetch those backups every night](docs/setup-by-hand.md#copies-outside-the-server), so they survive losing the server or your Hetzner account.
 
 **Restore.** One bad deploy: `rollback`. An app's database: `bin/hostctl app restore <app> --backup <name>`. The whole server: in the Console, open the server, then Backups, and restore an image; its address stays. If the server is gone for good, [rebuild it from your folder](docs/setup-by-hand.md#a-new-server-in-place-of-the-old-one).
 
@@ -269,7 +269,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | **Apps** | |
 | `hostctl app deploy <app> --tag <tag>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. Then remove the app's older images. |
 | `hostctl app rollback\|status\|logs\|backup <app>` | Go back to the tag before, look, or back its database up now. |
-| `hostctl app restore <app>` | Put a SQLite database you have (`--file`), or one of the app's own backups (`--backup`), in place of the app's. The old one is kept. |
+| `hostctl app restore <app>` | Put a SQLite database you have (`--file`), or one of the app's own backups (`--backup`), in place of the app's; or its other files from a fetched copy (`--files`). The old ones are kept. |
 | `hostctl app secret <app> <KEY>` | Set a secret, on the server only, if the app's `app.yaml` lists its name. |
 | `hostctl app login <user>` | Log the server in to your registry, for private images. |
 | `hostctl app remove <app>` | Take an app off the server that is no longer in the configuration. Its data stays unless told otherwise. |
@@ -298,7 +298,7 @@ lib/                   its code (CommonJS, no build step); tests in test/ (node 
 dns/                   your zones, one YAML file each
 sites/                 your sites, one folder each with site.yaml
 server/                bootstrap.sh and the root helpers (sbin/); server.yaml, SSH keys, pinned host keys, apps/
-nas/                   the Synology certificate script
+nas/                   for a Synology NAS: the certificate script, and the one that fetches the apps' backups
 examples/              a zone, sites, server.yaml and an app to copy from (and what the tests use);
                        config-repo/ to start a configuration repo of your own
 docs/                  settings.md, setup-by-hand.md, status-json.md, and the README banners

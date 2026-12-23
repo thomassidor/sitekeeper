@@ -50,11 +50,11 @@ For when the server is gone and there is no image to restore.
 2. `bin/hostctl server trust`, `server bootstrap --first`, `server apply --yes`.
 3. Put the new addresses in the files in `dns/`, then `dns plan` and `dns apply <zone> --yes`.
 4. For each site: `deploy` (unless it's an app or a redirect) and `site install`.
-5. For each app: `app secret` for its secrets, `app deploy <app> --tag <tag>`, and `app restore <app> --file <db>` if you have a copy of its database.
+5. For each app: `app secret` for its secrets, `app deploy <app> --tag <tag>`, and `app restore` if you have [a copy of its data](#copies-outside-the-server).
 
 ## Apps
 
-An app is one container on your server: an image from a registry of yours, with a folder for its data. Good for a small service with an SQLite database; there is no other database, and only SQLite is backed up.
+An app is one container on your server: an image from a registry of yours, with a folder for its data. Good for a small service with an SQLite database; there is no other database, and only SQLite is backed up every night (for other files, see [copies outside the server](#copies-outside-the-server)).
 
 **The image** has to
 
@@ -85,6 +85,38 @@ If a version changes the database so that the old one can't read it, run `app ba
 **A new secret, or a change in `app.yaml` or `compose.yaml`,** counts from the next `app deploy`, which can be of the same tag. A change in the files, or a new name in `secrets:`, needs a bootstrap run before that.
 
 **To remove one,** take it out of `server/apps/`, and take out or change the site that uses it (`site remove <domain>`). Run the bootstrap, then `app remove <app>`, which shows what it would delete, and again with `--yes`. Its data and backups stay on the server unless you add `--delete-data`.
+
+## Copies outside the server
+
+The apps' nightly backups are on the server, and Hetzner's images are in the same project. A copy somewhere else survives losing either. `nas/fetch-backups.sh` runs on a machine of yours, such as a Synology NAS, and fetches the newest backup of each app every night. The server never gets a way in there: your machine logs in at the server, with a key that can fetch backups and do nothing else. So whoever gets into the server can't touch the copies.
+
+It checks each copy against the server's sum, and keeps the newest 14 and the first of each month for 12 months. The copies aren't encrypted, so keep them on an encrypted disk, in a folder only you can open.
+
+**To set it up**
+
+1. Does an app keep something next to its database that can't be made again, such as photos? Name it in `backup_files:` in its `app.yaml` ([the settings](settings.md#serverappsapp)).
+2. Make a folder for the copies. On a Synology NAS: a shared folder that only you have access to, on an encrypted volume.
+3. Copy the script there and run its setup as root, with the folder, the server's address and its `ssh-ed25519` host key. The last two are a line in `server/known_hosts`.
+   ```
+   ssh <you>@<nas> "cat > fetch-backups.sh" < sitekeeper/nas/fetch-backups.sh
+   ssh -t <you>@<nas> sudo sh fetch-backups.sh setup /volume1/<folder> <address> ssh-ed25519 <host key>
+   ```
+4. Put the public key it prints in `server/authorized_keys.offsite`, and run the bootstrap.
+5. Make a daily task that runs the command it prints, as root, some hours after 02:00 in the server's time zone (when the backups are made). In DSM: Control Panel > Task Scheduler > Create > Scheduled Task > User-defined script. Run it once now, and look for a folder with today's date for each app.
+
+From then on `hostctl health` also says how old the newest copy of each app is, and warns when that is over 36 hours. `sudo sh /usr/local/etc/sitekeeper-backups/fetch-backups.sh check` reads every copy again and finds one that was damaged.
+
+To turn it off, empty `server/authorized_keys.offsite` and run the bootstrap.
+
+**To restore from a copy**
+
+1. Copy `<folder>/<app>/<day>/` to the computer you run `hostctl` on. `sha256sum -c SHA256SUMS` in it says whether it's whole.
+2. On a new server, set the app up first: `app secret` for each of its secrets, which are in no backup, then `app deploy <app> --tag <tag>`. Take the version that made the copy, or a newer one.
+3. `bin/hostctl app restore <app> --file <the .db file>`
+4. If there is a `files.tar`: `bin/hostctl app restore <app> --files files.tar`
+5. Delete the copy on your computer.
+
+What the app had before is moved into its backups folder on the server, so a wrong choice can be undone. To look at a copy without touching the app, open the `.db` file with `sqlite3`.
 
 ## In sitekeeper's own folder
 

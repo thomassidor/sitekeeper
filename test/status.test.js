@@ -60,6 +60,7 @@ test('the level is the one hostctl health gives the same facts', { skip }, () =>
     [{ links: 'read1' }], [{ current: 'read2' }], [{ links: '0' }],
     [{}, { caddy: 'failed' }, ['caddy.service']], [{}, {}, ['certbot.service']], [{}, { 'sitekeeper-status.timer': 'inactive' }],
     ...['kept', 'none', 'nofile', 'other'].flatMap((s) => [29, 31].map((n) => [{ appbackup: `demo ${s} ${SECONDS - n * 3600}` }])),
+    ...['copied', 'uncopied'].flatMap((s) => [31, 35, 37].map((n) => [{ appbackup: `demo ${s} ${SECONDS - n * 3600}` }])),
     [{ appbackup: 'demo none 0' }], [{ appbackup: 'demo kept' }], [{ now: '', upgraded: '', appbackup: `demo kept ${SECONDS}` }],
     ...['disk', 'inodes', 'memory', 'upgraded', 'ntp', 'links', 'current', 'backups'].map((k) => [{ [k]: '' }]),
   ];

@@ -17,6 +17,8 @@
 #                                           backups by its file name) in place of the app's own: stops
 #                                           the app, checks the file, moves the old database aside into
 #                                           backups/, and starts the app again if it was running
+#   sitekeeper-app restore-files <app>      put the files that app.yaml's backup_files names (a tar on stdin, as
+#                                           offsite files gives it) in place of the app's own, the same way
 #   sitekeeper-app remove <app> [delete-data]
 #                                           take an app off the server that is no longer in server/apps:
 #                                           stop it, back its database up a last time, and delete its
@@ -26,6 +28,12 @@
 #   sitekeeper-app remove-plan <app> [delete-data]   what remove would do; changes nothing
 #   sitekeeper-app login <registry> <user>  log Docker in to a registry, for private images (token on
 #                                           stdin, one line; kept in root's Docker config, mode 600)
+#   sitekeeper-app offsite list | get <app>/<backup> | files <app> | done <app>/<backup>
+#                                           only for the offsite user, whose keys (authorized_keys.offsite) can run
+#                                           nothing else: each app's newest backup (name, bytes, sha256, and
+#                                           whether it has files too), one of them, the app's backup_files as a tar,
+#                                           and "I have this one", which backup-ages then tells. It changes
+#                                           nothing but that note, so whoever has the key can't harm the backups
 #
 # The compose files are root's, in /etc/sitekeeper/apps/<app>/, put there by bootstrap.sh from
 # server/apps/ (lib/apps.js checks their shape). deploy can choose a tag and a secret's value but
@@ -41,6 +49,8 @@ DATA=/srv/apps
 # The apps server/apps had at the last bootstrap run: remove refuses these, so deploy's key alone can't
 # take away an app that is in use, or its data.
 LISTED=/etc/sitekeeper/apps.list
+# There when copies are fetched (bootstrap.sh). A file per app, as old as its newest backup that was.
+OFFSITE=/etc/sitekeeper/offsite
 CADDY=/etc/caddy/sites
 KEEP_BACKUPS=14
 RESTORE_MAX=$((32 * 1024 * 1024 * 1024))
@@ -77,6 +87,9 @@ if [ "$cmd" = login ]; then
 fi
 if [ "$cmd" = backup ] && [ "$app" = --all ]; then :
 elif [ "$cmd" = backup-ages ] && [ $# -eq 1 ]; then :
+elif [ "$cmd" = offsite ]; then
+  # sudo sets SUDO_USER itself. deploy may run this script too, but not read the databases with it.
+  [ "${SUDO_USER:-}" = offsite ] || die "offsite is only for the offsite user"
 else
   [[ "$app" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "not an app name: '$app'"
   [ -f "$APPS/$app/compose.yaml" ] || [[ "$cmd" = remove* && ( -d "$APPS/$app" || -d "$DATA/$app" ) ]] || die "no app $app (bootstrap installs apps from server/apps/)"
@@ -165,6 +178,7 @@ remove_images() {
 
 app_db() { sed -n 's/^sqlite: *\([A-Za-z0-9_.-]*\.db\).*/\1/p' "$APPS/$1/app.yaml"; }
 app_uid() { sed -n 's/^uid: *\([0-9]*\).*/\1/p' "$APPS/$1/app.yaml"; }
+app_files() { sed -n 's/^backup_files: *\[\([^]]*\)\].*/\1/p' "$APPS/$1/app.yaml" | tr ',' ' '; }
 as_app() { setpriv --reuid="$uid" --regid="$uid" --clear-groups -- "$@"; }
 
 backup() {
@@ -198,25 +212,38 @@ backup() {
   echo "$a: backed up to $DATA/$a/backups/$out ($(stat -c %s "$DATA/$a/backups/$out") bytes)"
 }
 
+# "<unix time> <path>" of app $1's newest backup, by the nightly timer or by hand; nothing if it has none.
+newest() {
+  local db
+  db=$(app_db "$1")
+  [ ! -d "$DATA/$1/backups" ] || find "$DATA/$1/backups" -maxdepth 1 -type f -name "${db%.db}-[0-9]*T[0-9]*Z.db" -printf '%Ts %p\n' | sort -n | tail -n 1
+}
+
 # One line per app with a database, "<app> <state> <unix time>" (lib/health.js judges them):
-#   kept <when>     the newest backup, by the nightly timer or by hand
+#   kept <when>     the newest backup
 #   none <when>     no backup; when the database file was made
 #   nofile <when>   deployed, but the database isn't there; when it was last deployed
+# and, when copies are fetched to another place, a second one for an app that has its database:
+#   copied <when>     the newest backup that was fetched
+#   uncopied <when>   none was yet; since when one could have been
 # An app without sqlite: in app.yaml, or never deployed and without a database, has no line.
 backup_ages() {
-  local f a db when
+  local f a db when made since
   for f in "$APPS"/*/compose.yaml; do
     [ -e "$f" ] || continue
     a=$(basename "$(dirname "$f")")
     db=$(app_db "$a")
     [ -n "$db" ] || continue
-    when=
-    if [ -d "$DATA/$a/backups" ]; then
-      when=$(find "$DATA/$a/backups" -maxdepth 1 -type f -name "${db%.db}-[0-9]*T[0-9]*Z.db" -printf '%Ts\n' | sort -n | tail -n 1)
-    fi
+    read -r when _ <<< "$(newest "$a")"
     if [ -n "$when" ]; then echo "$a kept $when"
     elif [ -f "$DATA/$a/data/$db" ]; then echo "$a none $(stat -c %W "$DATA/$a/data/$db")"
     elif grep -q '^TAG=' "$APPS/$a/.env" 2>/dev/null; then echo "$a nofile $(stat -c %Y "$APPS/$a/.env")"; fi
+    [ -d "$OFFSITE" ] && [ -f "$DATA/$a/data/$db" ] || continue
+    if [ -e "$OFFSITE/$a" ]; then echo "$a copied $(stat -c %Y "$OFFSITE/$a")"
+    else
+      made=$(stat -c %W "$DATA/$a/data/$db"); since=$(stat -c %W "$OFFSITE")
+      echo "$a uncopied $((made > since ? made : since))"
+    fi
   done
 }
 
@@ -272,6 +299,62 @@ restore() {
   fi
 }
 
+# The files next to the database that app.yaml's backup_files names, from a tar on stdin. It is unpacked as the
+# app's user, and only plain files and folders by those names are taken. What the app had of them is moved
+# into the backups folder; only the newest such copy is kept there.
+restore_files() {
+  local uid names was=no aside f
+  uid=$(app_uid "$app"); names=" $(app_files "$app") "
+  [[ "$names" = *[!\ ]* ]] || die "$app has no backup_files in app.yaml"
+  staging "$app" restore
+  chown "$uid:$uid" "$stage"
+  head -c "$RESTORE_MAX" | as_app tar -C "$stage" -xf - || die "that is not a whole tar file; nothing changed"
+  [ -z "$(find "$stage" -mindepth 1 ! -type f ! -type d -print -quit)" ] || die "the tar holds more than files and folders; nothing changed"
+  [ -n "$(ls -A "$stage")" ] || die "the tar is empty; nothing changed"
+  for f in $(ls -A "$stage"); do [[ "$names" = *" $f "* ]] || die "the tar holds $f, which backup_files doesn't name; nothing changed"; done
+  if running; then was=yes; compose stop >&2; fi
+  aside="$DATA/$app/backups/files-before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+  install -d -m 700 -o root -g root "$DATA/$app/backups" "$aside"
+  for f in $(ls -A "$stage"); do
+    [ ! -e "$DATA/$app/data/$f" ] || mv "$DATA/$app/data/$f" "$aside/"
+    mv "$stage/$f" "$DATA/$app/data/$f"
+  done
+  ls -1dt "$DATA/$app/backups/"files-before-restore-* | tail -n +2 | xargs -r rm -rf
+  echo "sitekeeper-app: $app: files restored; the old ones are in $aside"
+  if [ "$was" = yes ]; then
+    start "$(tag_now)" || die "$app did not become healthy again on $(tag_now) with the restored files"
+    echo "sitekeeper-app: $app is running $(tag_now) again (healthy)"
+  fi
+}
+
+offsite() {
+  local a=${2%%/*} f=${2#*/} uid path names=()
+  if [ "$1" = list ]; then
+    for f in "$APPS"/*/compose.yaml; do
+      a=$(basename "$(dirname "$f")")
+      [ -n "$(app_db "$a")" ] || continue
+      read -r _ path <<< "$(newest "$a")"
+      [ -n "$path" ] || continue
+      echo "$a/${path##*/} $(stat -c %s "$path") $(sha256sum < "$path" | cut -c1-64) $([ -z "$(app_files "$a")" ] && echo db || echo db+files)"
+    done
+    return
+  fi
+  [[ "$a" =~ ^[a-z][a-z0-9-]{0,30}$ ]] && [ -f "$APPS/$a/app.yaml" ] || die "no such app"
+  path="$DATA/$a/backups/$f"
+  case "$1" in
+    get|done)
+      [[ "$f" =~ ^[A-Za-z0-9_.-]+-[0-9]{8}T[0-9]{6}Z\.db$ && -f "$path" ]] || die "$a has no such backup"
+      if [ "$1" = get ]; then cat "$path"; else touch -r "$path" "$OFFSITE/$a"; fi ;;
+    files)
+      uid=$(app_uid "$a")
+      for f in $(app_files "$a"); do [ ! -e "$DATA/$a/data/$f" ] || names+=("$f"); done
+      [ ${#names[@]} -gt 0 ] || die "$a has none of its backup_files"
+      # tar's 1: a file changed or went while it was read, as in a running app they do.
+      as_app tar -C "$DATA/$a/data" -cf - -- "${names[@]}" || [ $? -eq 1 ] ;;
+    *) die "usage: offsite list | get <app>/<backup> | files <app> | done <app>/<backup>" ;;
+  esac
+}
+
 # What remove does, one step per line, for hostctl to show first.
 remove_plan() {
   local port f repo old
@@ -323,7 +406,7 @@ remove() {
 }
 
 case "$cmd" in
-  deploy|rollback|restore|remove) take_turn "$app" ;;
+  deploy|rollback|restore|restore-files|remove) take_turn "$app" ;;
   backup) [ "$app" = --all ] || take_turn "$app" ;;
 esac
 
@@ -407,6 +490,11 @@ case "$cmd" in
     backup_ages ;;
   restore)
     restore "${3:-}" ;;
+  restore-files)
+    [ $# -eq 2 ] || die "usage: sitekeeper-app restore-files <app>"
+    restore_files ;;
+  offsite)
+    offsite "$app" "${3:-}" ;;
   remove|remove-plan)
     [[ "${3:-}" =~ ^(delete-data)?$ ]] || die "usage: sitekeeper-app $cmd <app> [delete-data]"
     [ -f "$LISTED" ] || die "no $LISTED (bootstrap.sh makes it)"
@@ -414,5 +502,5 @@ case "$cmd" in
     # Compose needs a tag to read the file, also for an app that was never deployed.
     TAG=$(tag_now); export TAG=${TAG:-none}
     if [ "$cmd" = remove ]; then remove "${3:-}"; else remove_plan "${3:-}"; fi ;;
-  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup] | remove|remove-plan <app> [delete-data] | login <registry> <user>" ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup] | restore-files <app> | remove|remove-plan <app> [delete-data] | login <registry> <user>" ;;
 esac
