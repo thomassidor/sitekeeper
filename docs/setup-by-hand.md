@@ -80,7 +80,15 @@ An app is one container on your server: an image from a registry of yours, with 
 
 **A new version** is `app deploy <app> --tag <new tag>`. If more than one person or agent deploys, look at `app status <app>` right before: someone may have put a newer one there. If it doesn't become healthy, the old one is started again. `app rollback <app>` goes back later on.
 
-If a version changes the database so that the old one can't read it, run `app backup <app>` just before the deploy. The way back is then the backup and the old tag: `app restore <app> --backup <name>`, then `app deploy <app> --tag <old tag>`. `app status <app>` lists the backups.
+If a version changes the database so that the old one can't read it, run `app backup <app>` just before the deploy. `app status <app>` lists the backups. The way back is then the backup and the old version in one command:
+
+```
+bin/hostctl app restore <app> --backup <name> --tag <old tag>
+```
+
+What was written since the backup is not in it. The database from before the restore is kept in the app's backups folder. If the old version doesn't become healthy, that database and the version that ran are put back.
+
+Don't do it in two steps. `app restore` without `--tag` starts the version that ran, which changes the restored database again. `app deploy` of the old version first fails on the new database, and goes back to the new version. It's the same command when the new version changed the database but never became healthy.
 
 **A new secret, or a change in `app.yaml` or `compose.yaml`,** counts from the next `app deploy`, which can be of the same tag. A change in the files, or a new name in `secrets:`, needs a bootstrap run before that.
 

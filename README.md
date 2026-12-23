@@ -239,7 +239,7 @@ Anything else: `bin/hostctl health` looks at every part and names what's off.
 
 **Back up.** Hetzner keeps seven daily images of the server if you said yes to that. Your folder describes everything but the sites' files (keep their source) and the apps' data, which is backed up every night on the server itself. A NAS or another machine of yours can [fetch those backups every night](docs/setup-by-hand.md#copies-outside-the-server), so they survive losing the server or your Hetzner account.
 
-**Restore.** One bad deploy: `rollback`. An app's database: `bin/hostctl app restore <app> --backup <name>`. The whole server: in the Console, open the server, then Backups, and restore an image; its address stays. If the server is gone for good, [rebuild it from your folder](docs/setup-by-hand.md#a-new-server-in-place-of-the-old-one).
+**Restore.** One bad deploy: `rollback`. An app's database: `bin/hostctl app restore <app> --backup <name>`, with `--tag <old tag>` to go back to an older version of the app at the same time. The whole server: in the Console, open the server, then Backups, and restore an image; its address stays. If the server is gone for good, [rebuild it from your folder](docs/setup-by-hand.md#a-new-server-in-place-of-the-old-one).
 
 **An app.** A small service in a container, next to your sites: [how to add one](docs/setup-by-hand.md#apps).
 
@@ -272,7 +272,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 | **Apps** | |
 | `hostctl app deploy <app> --tag <tag>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. Then remove the app's older images. |
 | `hostctl app rollback\|status\|logs\|backup <app>` | Go back to the tag before, look, or back its database up now. |
-| `hostctl app restore <app>` | Put a SQLite database you have (`--file`), or one of the app's own backups (`--backup`), in place of the app's; or its other files from a fetched copy (`--files`). The old ones are kept. |
+| `hostctl app restore <app>` | Put a SQLite database you have (`--file`), or one of the app's own backups (`--backup`), in place of the app's, and with `--tag` start an older version on it; or put back its other files from a fetched copy (`--files`). The old ones are kept. |
 | `hostctl app secret <app> <KEY>` | Set a secret, on the server only, if the app's `app.yaml` lists its name. |
 | `hostctl app login <user>` | Log the server in to your registry, for private images. |
 | `hostctl app remove <app>` | Take an app off the server that is no longer in the configuration. Its data stays unless told otherwise. |

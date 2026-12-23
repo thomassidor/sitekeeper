@@ -13,10 +13,14 @@
 #                                           keep_backups: in app.yaml copies kept, 14 if not set)
 #   sitekeeper-app backup-ages              when each app's database was last backed up (read-only;
 #                                           sitekeeper-facts asks, the folders being root's)
-#   sitekeeper-app restore <app> [backup]   put a SQLite database (on stdin, or one of the app's own
+#   sitekeeper-app restore <app> [backup|- [tag]]
+#                                           put a SQLite database (on stdin, or one of the app's own
 #                                           backups by its file name) in place of the app's own: stops
 #                                           the app, checks the file, moves the old database aside into
-#                                           backups/, and starts the app again if it was running
+#                                           backups/, and starts the app again if it was running. With a
+#                                           tag it starts that one instead, the way back from a version
+#                                           that changed the database; if that one isn't healthy, the
+#                                           database and the tag from before are put back
 #   sitekeeper-app restore-files <app>      put the files that app.yaml's backup_files names (a tar on stdin, as
 #                                           offsite files gives it) in place of the app's own, the same way
 #   sitekeeper-app remove <app> [delete-data]
@@ -66,7 +70,7 @@ export DOCKER_CONFIG=/root/.docker
 
 cmd=${1:-}
 app=${2:-}
-[ $# -le 3 ] || die "too many arguments"
+[ $# -le 3 ] || [[ $# = 4 && "$cmd" = restore ]] || die "too many arguments"
 # A registry login, so images there can be private. Only a pull ever uses it: which images run is
 # still the compose files' say. The token should be able to read packages and nothing else.
 if [ "$cmd" = login ]; then
@@ -141,6 +145,18 @@ start() {
   done
   echo "sitekeeper-app: $app:$tag is $state" >&2
   return 1
+}
+
+# Gets the app's image at tag $1, with nothing changed if that fails.
+pull() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "not an image tag: '$1'"
+  if grep -q 'secrets\.env' "$dir/compose.yaml"; then
+    [ -s "$dir/secrets.env" ] || die "$app has no secrets yet: set them first (hostctl app secret)"
+  fi
+  printf 'TAG=%s\n' "$1" > "$dir/.env.try"
+  compose --env-file "$dir/.env.try" pull -q \
+    || { rm -f "$dir/.env.try"; die "could not pull $app:$1 (is the tag pushed? a private image needs hostctl app login first)"; }
+  rm -f "$dir/.env.try"
 }
 
 # Sets repo, the repository of the app's image at tag $1, and old, the tags there that nothing needs: all
@@ -250,15 +266,17 @@ backup_ages() {
 # The database comes on stdin into a staging folder; only a file that is SQLite and passes
 # integrity_check (opened as the app's user, never root) replaces the app's own. The old one, with its
 # -wal and -shm, is moved into the root-only backups folder, never deleted; only the newest such copy
-# is kept there.
+# is kept there. With a tag, that version is started on it and never the one that ran, which could change
+# the restored database again.
 restore() {
-  local db uid size was=no aside= from
+  local db uid size was=no aside= from tag=${2:-} old f
   db=$(app_db "$app")
   uid=$(app_uid "$app")
   [ -n "$db" ] || die "$app has no sqlite: database in app.yaml"
   [[ "$uid" =~ ^[1-9][0-9]*$ ]] || die "$app: no uid in app.yaml"
   [ -d "$DATA/$app/data" ] || die "$app has no data folder yet (bootstrap makes it)"
   from=${1:-}
+  [ "$from" != - ] || from=
   if [ -n "$from" ]; then
     [[ "$from" =~ ^[A-Za-z0-9_.-]+-[0-9]{8}T[0-9]{6}Z\.db$ ]] || die "not a backup name: '$from' (hostctl app status lists them)"
     [ -f "$DATA/$app/backups/$from" ] || die "$app has no backup $from (hostctl app status lists them)"
@@ -276,6 +294,8 @@ restore() {
   chown -R "$uid:$uid" "$stage"; chmod 600 "$stage/$db"
   [ "$(as_app sqlite3 -init /dev/null "$stage/$db" 'PRAGMA integrity_check;')" = ok ] || die "the database fails integrity_check; nothing changed"
   rm -f "$stage/$db-wal" "$stage/$db-shm"
+  old=$(tag_now)
+  [ -z "$tag" ] || pull "$tag"
   if running; then was=yes; compose stop >&2; fi
   if [ -e "$DATA/$app/data/$db" ]; then
     install -d -m 700 -o root -g root "$DATA/$app/backups"
@@ -293,9 +313,25 @@ restore() {
   mv "$stage/$db" "$DATA/$app/data/$db"
   [ -z "$aside" ] || echo "sitekeeper-app: $app: the old database is in $aside"
   echo "sitekeeper-app: $app: $db restored ($size bytes)"
-  if [ "$was" = yes ]; then
-    start "$(tag_now)" || die "$app did not become healthy again on $(tag_now) with the restored database"
-    echo "sitekeeper-app: $app is running $(tag_now) again (healthy)"
+  if [ -n "$tag" ]; then
+    if start "$tag"; then
+      [ -z "$old" ] || [ "$old" = "$tag" ] || printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
+      echo "sitekeeper-app: $app is running $tag (healthy)"
+      return
+    fi
+    compose logs --tail 30 >&2 || true
+    [ -n "$old" ] && [ -n "$aside" ] || die "$tag did not become healthy with the restored database"
+    # The version that ran needs the database it had: on the restored one it would only change that.
+    compose stop >&2 || die "could not stop $tag; the old database is in $aside"
+    rm -f "$DATA/$app/data/$db"{,-wal,-shm,-journal}
+    chown "$uid:$uid" "$aside"/*
+    mv "$aside"/* "$DATA/$app/data/"
+    rmdir "$aside"
+    start "$old" || die "$tag did not become healthy with the restored database; the old database is back, and going back to $old failed too"
+    die "$tag did not become healthy with the restored database; back on $old and the old database"
+  elif [ "$was" = yes ]; then
+    start "$old" || die "$app did not become healthy again on $old with the restored database"
+    echo "sitekeeper-app: $app is running $old again (healthy)"
   fi
 }
 
@@ -413,15 +449,8 @@ esac
 case "$cmd" in
   deploy)
     tag=${3:-}
-    [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "not an image tag: '$tag'"
-    if grep -q 'secrets\.env' "$dir/compose.yaml"; then
-      [ -s "$dir/secrets.env" ] || die "$app has no secrets yet: set them first (hostctl app secret)"
-    fi
     old=$(tag_now)
-    printf 'TAG=%s\n' "$tag" > "$dir/.env.try"
-    compose --env-file "$dir/.env.try" pull -q \
-      || { rm -f "$dir/.env.try"; die "could not pull $app:$tag (is the tag pushed? a private image needs hostctl app login first)"; }
-    rm -f "$dir/.env.try"
+    pull "$tag"
     if start "$tag"; then
       [ -n "$old" ] && [ "$old" != "$tag" ] && printf 'TAG=%s\n' "$old" > "$dir/.env.previous"
       echo "sitekeeper-app: $app is running $tag (healthy)"
@@ -489,7 +518,7 @@ case "$cmd" in
     [ $# -eq 1 ] || die "usage: sitekeeper-app backup-ages"
     backup_ages ;;
   restore)
-    restore "${3:-}" ;;
+    restore "${3:-}" "${4:-}" ;;
   restore-files)
     [ $# -eq 2 ] || die "usage: sitekeeper-app restore-files <app>"
     restore_files ;;
@@ -502,5 +531,5 @@ case "$cmd" in
     # Compose needs a tag to read the file, also for an app that was never deployed.
     TAG=$(tag_now); export TAG=${TAG:-none}
     if [ "$cmd" = remove ]; then remove "${3:-}"; else remove_plan "${3:-}"; fi ;;
-  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup] | restore-files <app> | remove|remove-plan <app> [delete-data] | login <registry> <user>" ;;
+  *) die "usage: sitekeeper-app deploy <app> <tag> | rollback <app> | secret <app> <KEY> | status <app> | logs <app> | backup <app>|--all | backup-ages | restore <app> [backup|- [tag]] | restore-files <app> | remove|remove-plan <app> [delete-data] | login <registry> <user>" ;;
 esac

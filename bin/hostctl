@@ -87,6 +87,9 @@ Apps (server/apps/<app>/)
   app restore <app> --file <db>   replace the app's SQLite database with a local file (the app is
                             stopped meanwhile; the old database is kept in its backups folder)
   app restore <app> --backup <name>   the same from one of the app's backups on the server (app status lists them)
+  app restore <app> --file <db>|--backup <name> --tag <tag>   the same, and start the app at this version: the way
+                            back from a version that changed the database. If it isn't healthy, the database
+                            and the version from before are put back
   app restore <app> --files <tar>   put back the files backup_files in its app.yaml names, from a copy kept
                             elsewhere (nas/fetch-backups.sh); the ones there now are kept in its backups folder
   app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed). Only a
