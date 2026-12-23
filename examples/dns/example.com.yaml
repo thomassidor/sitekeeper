@@ -24,6 +24,7 @@ records:
   # - name: _dmarc
   #   type: TXT
   #   values: ['"v=DMARC1; p=quarantine"']
+  # A domain without mail says so, and nobody can send mail in its name (docs/settings.md, "A domain without mail").
   # Only Let's Encrypt, and ZeroSSL (sectigo.com) that Caddy falls back to, may issue certificates.
   - name: "@"
     type: CAA

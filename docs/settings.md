@@ -56,6 +56,24 @@ records:
 - `[MAIL]` in a plan marks what email depends on (MX, SPF, DKIM, DMARC), and NS records. `dns apply` changes those only with `--mail`.
 - hostctl leaves alone what others manage: SOA, the domain's own NS records, and the TXT records at `_acme-challenge` that certificate programs write.
 
+### A domain without mail
+
+Anyone can put your domain in the From line of a mail. If it sends and receives none, these three records say so, and mail in its name is refused. In place of any MX and SPF records it has:
+
+```yaml
+  - name: "@"
+    type: MX
+    values: ["0 ."]               # takes no mail
+  - name: "@"
+    type: TXT
+    values: ['"v=spf1 -all"']     # nobody may send for it (its other TXT values go in this list too)
+  - name: _dmarc
+    type: TXT
+    values: ['"v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s"']    # so refuse what claims to be from it
+```
+
+They are mail records, so `dns apply` needs `--mail`. Never put them on a domain that has mail: it would stop.
+
 ## sites/\<domain\>/site.yaml
 
 `type` says what kind of site it is:

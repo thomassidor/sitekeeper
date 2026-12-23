@@ -17,4 +17,6 @@ headers:
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
+  # What the browser may never ask a visitor for here. A page that uses one, such as the camera: camera=(self)
+  Permissions-Policy: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()"
   Content-Security-Policy: "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
