@@ -7,9 +7,11 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
 
 function bootstrapFunction(name) {
-  const start = src.indexOf(`${name}() {`);
+  const start = src.indexOf(`\n${name}() {`) + 1;
+  const line = src.slice(start, src.indexOf('\n', start) + 1);
+  if (start > 0 && line.endsWith(' }\n')) return line;
   const end = src.indexOf('\n}\n', start);
-  if (start < 0 || end < 0) throw new Error(`bootstrap.sh has no function ${name}`);
+  if (!start || end < 0) throw new Error(`bootstrap.sh has no function ${name}`);
   return src.slice(start, end + 3);
 }
 
