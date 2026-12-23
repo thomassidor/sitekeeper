@@ -1,0 +1,4 @@
+# Optional: public key(s) for the `offsite` user, so a machine of yours (a NAS) can fetch the apps' backups every
+# night. Each key can only read them (bootstrap.sh adds the forced command and `restrict`).
+# nas/fetch-backups.sh setup, run on that machine, prints the line to paste below; docs/setup-by-hand.md, "Copies
+# outside the server", has all of it. With no key here it's off.

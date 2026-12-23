@@ -133,6 +133,7 @@ An app is one container, described by two files. [How to add one](setup-by-hand.
 | `sqlite` | The file name of its SQLite database in the data folder, ending in `.db`. It's backed up every night. |
 | `keep_backups` | How many of those backups to keep, 1 to 99. 14 if not set. |
 | `secrets` | The names `app secret` may set, such as `[API_KEY]`. None if not set. |
+| `backup_files` | What else in its data folder can't be made again, such as `[photos, keys.json]`: names of files and folders right in it. They are in the [copies outside the server](setup-by-hand.md#copies-outside-the-server), not in the nightly backups on it. |
 
 **`compose.yaml`:** a Docker Compose file with one service, named after the app. It may hold only this:
 

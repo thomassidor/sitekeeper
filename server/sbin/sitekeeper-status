@@ -23,8 +23,9 @@ FACTS=/usr/local/sbin/sitekeeper-facts
 # The last run's counters (CPU, network, disk), for rates over the minute between runs.
 PREV=/run/sitekeeper-status.prev
 DAY=86400
-# As BACKUP_LATE in lib/health.js.
+# As in lib/health.js.
 BACKUP_LATE=$((30 * 3600))
+OFFSITE_LATE=$((36 * 3600))
 
 die() { echo "sitekeeper-status: $*" >&2; exit 1; }
 
@@ -136,15 +137,18 @@ json() {
   [ "${F[backups]:-}" = read ] || add warn "the apps' database backups: couldn't be checked"
   for v in "${appbackups[@]}"; do
     read -r a s when <<< "$v"
-    if ! [[ "$s" =~ ^(kept|none|nofile)$ ]] || ! isnum "$when" || [ "$when" -eq 0 ] || ! isnum "$now"; then
+    if ! [[ "$s" =~ ^(kept|none|nofile|copied|uncopied)$ ]] || ! isnum "$when" || [ "$when" -eq 0 ] || ! isnum "$now"; then
       add warn "app $a's database backups: couldn't be checked"; continue
     fi
     old=$((now - when))
-    [ "$old" -gt "$BACKUP_LATE" ] || continue
+    case "$s" in *copied) n=$OFFSITE_LATE ;; *) n=$BACKUP_LATE ;; esac
+    [ "$old" -gt "$n" ] || continue
     case "$s" in
       kept) add warn "app $a's newest database backup is $((old / 3600)) hours old" ;;
       none) add warn "app $a's database has no backup" ;;
       nofile) add warn "app $a's database isn't there to back up" ;;
+      copied) add warn "app $a's newest copy outside the server is $((old / 3600)) hours old" ;;
+      uncopied) add warn "app $a has no copy outside the server" ;;
     esac
   done
   for a in "${appnames[@]}"; do

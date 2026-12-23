@@ -87,6 +87,8 @@ Apps (server/apps/<app>/)
   app restore <app> --file <db>   replace the app's SQLite database with a local file (the app is
                             stopped meanwhile; the old database is kept in its backups folder)
   app restore <app> --backup <name>   the same from one of the app's backups on the server (app status lists them)
+  app restore <app> --files <tar>   put back the files backup_files in its app.yaml names, from a copy kept
+                            elsewhere (nas/fetch-backups.sh); the ones there now are kept in its backups folder
   app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed). Only a
                             name in secrets: in its app.yaml; a new name needs a bootstrap run first
   app login <user>          log the server's Docker in to app_registry, for private images (token on stdin)

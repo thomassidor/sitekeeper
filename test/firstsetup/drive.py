@@ -181,7 +181,40 @@ if REAL:
     # Root is locked out now; later changes go through admin and the sudo password.
     # (No passphrase is asked for: the server says no to the key itself.)
     run(HOSTCTL + ['server', 'bootstrap', '--first'], [(r'Permission denied[\s\S]*server bootstrap --run', None)], code=1)
+
+    # Copies outside the server, as docs/setup-by-hand.md has them, with this machine as the NAS: an app that
+    # only has a database and a file, no container.
+    folder = lambda *a: os.path.join(o.folder, *a)
+    put = lambda f, text, mode='w': (os.makedirs(os.path.dirname(folder(f)), exist_ok=True), open(folder(f), mode).write(text))
+    example = folder('sitekeeper', 'examples', 'server', 'apps', 'tallykeeper')
+    put('server/server.yaml', '\napp_registry: ghcr.io/example\n', 'a')
+    put('server/apps/tallykeeper/app.yaml', open(f'{example}/app.yaml').read() + '\nbackup_files: [photos]\n')
+    put('server/apps/tallykeeper/compose.yaml', re.sub(r'image: ghcr\.io/[a-z0-9-]+/', 'image: ghcr.io/example/', open(f'{example}/compose.yaml').read()))
+    run(HOSTCTL + ['check'], [(r'1 app\(s\)', None)])
+    copies = '/srv/copies'
+    os.makedirs(copies)
+    host_key = next(l for l in open(folder('server', 'known_hosts')) if ' ssh-ed25519 ' in l).split()[2]
+    fetch = ['sh', '/usr/local/etc/sitekeeper-backups/fetch-backups.sh']
+    made = subprocess.run(['sh', folder('sitekeeper', 'nas', 'fetch-backups.sh'), 'setup', copies, o.ip, 'ssh-ed25519', host_key], check=True, capture_output=True, text=True).stdout
+    put('server/authorized_keys.offsite', re.search(r'^ssh-ed25519 .*$', made, re.M).group(0) + '\n')
     run(HOSTCTL + ['server', 'bootstrap', '--run'], [(r'Enter passphrase for key[^\n]*: ', PASS), (r'(?i)\[sudo[^\n]*: ', SUDO), (r"deploy and admin can log in with their keys; root can't", None)])
+    subprocess.run(['sqlite3', folder('before.db'), "CREATE TABLE t(v); INSERT INTO t VALUES('kept');"], check=True)
+    os.makedirs(folder('files', 'photos'))
+    put('files/photos/a.jpg', 'picture')
+    subprocess.run(['tar', '-C', folder('files'), '-cf', folder('before.tar'), 'photos'], check=True)
+    run(HOSTCTL + ['app', 'restore', 'tallykeeper', '--file', 'before.db'], [(r'restored', None)])
+    run(HOSTCTL + ['app', 'restore', 'tallykeeper', '--files', 'before.tar'], [(r'files restored', None)])
+    run(HOSTCTL + ['app', 'backup', 'tallykeeper'], [(r'backed up', None)])
+    run(fetch, [(r'tallykeeper: fetched \S+ \(\d+ bytes, and its files\)', None)])
+    run(fetch + ['check'], [(r'1 copies, all as they were fetched', None)])
+    copy = os.path.join(copies, 'tallykeeper', os.listdir(f'{copies}/tallykeeper')[0])
+    db = next(f for f in os.listdir(copy) if f.endswith('.db'))
+    assert subprocess.run(['sqlite3', f'{copy}/{db}', 'SELECT v FROM t'], capture_output=True, text=True).stdout == 'kept\n'
+    assert 'photos/a.jpg' in subprocess.run(['tar', '-tf', f'{copy}/files.tar'], capture_output=True, text=True).stdout
+    # Its key opens nothing else there.
+    for cmd in (['id'], ['deploy', 'tallykeeper', '1'], []):
+        r = subprocess.run(['ssh', '-F', '/dev/null', '-i', '/usr/local/etc/sitekeeper-backups/key', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/usr/local/etc/sitekeeper-backups/known_hosts', f'offsite@{o.ip}'] + cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        assert r.returncode != 0 and r.stdout == '', r
 
 # Nothing secret where git would take it, and no second key or token after all those runs.
 status = subprocess.run(['git', 'status', '--short', '--ignored', '-uall'], cwd=o.folder, capture_output=True, text=True).stdout
