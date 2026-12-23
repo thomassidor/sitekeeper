@@ -63,7 +63,7 @@ records:
 | `type` | What it is | Its own settings |
 |---|---|---|
 | `static` | Files you upload with `hostctl deploy`. | `spa`, `cache`, `redirects`, `analytics`, `apps` |
-| `app` | An [app](#serverappsapp) answers every request. | `app` |
+| `app` | An [app](#serverappsapp) answers every request. | `app`, `analytics` |
 | `redirect` | A domain that only sends visitors to another. | `to`, `redirects` |
 | `status` | The server's state as JSON, for a dashboard ([more](status-json.md)). | none |
 
@@ -96,7 +96,7 @@ apps:                  # paths of the site that are apps
 ```
 
 - `spa: true` is for a single-page app with routes of its own: a path without a file gets `/index.html`. Otherwise it gets a 404.
-- `analytics: true` sends `/_tk/` to an app of yours named [tallykeeper](https://github.com/thomassidor/tallykeeper), and leaves it out of the access log. Your pages load `/_tk/script.js`, so a Content-Security-Policy must allow scripts and connections to `'self'`.
+- `analytics: true` sends `/_tk/` to an app of yours named [tallykeeper](https://github.com/thomassidor/tallykeeper), and leaves it out of the access log. Your pages load `/_tk/script.js`, so a Content-Security-Policy must allow scripts and connections to `'self'`. On an app's site everything else still goes to the app; the browser sends the app's cookies along when it loads the script, so an app with a sign-in does better to send its page views itself, without them.
 - `apps` sends `/demo` and everything under it to the app, with the path unchanged, so the app has to know the path it's under. The site's own headers and cache rules don't apply there.
 
 **What `deploy` takes:** a folder with an `index.html`. `/about` is the file `about/index.html`. Files and folders whose name begins with a dot are left out, except `.well-known`, and so are symlinks. An error, such as a 404, has an empty page.

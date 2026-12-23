@@ -37,6 +37,7 @@ test('every site hostctl knows passes, live and in preview', { skip: !hasBash &&
   for (const live of [true, false]) {
     const appSite = validate({ domain: 'stats.example.com', type: 'app', app: 'tallykeeper', live, headers: { 'X-A': 'b' } }, 'stats.example.com');
     assert.strictEqual(check('stats.example.com', caddyConfig(appSite)).status, 0);
+    assert.strictEqual(check('stats.example.com', caddyConfig({ ...appSite, analytics: 4380 })).status, 0);
   }
 });
 

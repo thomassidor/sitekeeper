@@ -113,6 +113,13 @@ test('analytics: /_tk/* to tallykeeper, unlogged, before file_server; refused wi
   assert.match(spa, /\n\thandle \{\n\t\ttry_files \{path\} \/index\.html\n\t\tfile_server\n\t\}\n/);
   assert.doesNotMatch(spa, /^\ttry_files/m);
   assert.throws(() => validate({ ...base, analytics: 'yes' }, 'example.com'), /true or false/);
+  // An app's site: everything to the app but /_tk/*. A log: false site keeps that.
+  const app = { domain: 'example.com', type: 'app', app: 'tallykeeper', live: true };
+  const a = caddyConfig(validate({ ...app, analytics: true, log: false }, 'example.com'));
+  assert.match(a, /\treverse_proxy 127\.0\.0\.1:4380\n\n\thandle \/_tk\/\* \{\n\t\tlog_skip\n\t\treverse_proxy 127\.0\.0\.1:4380\n\t\}\n/);
+  assert.doesNotMatch(a, /access\.log/);
+  assert.doesNotMatch(caddyConfig(validate(app, 'example.com')), /_tk/);
+  assert.throws(() => validate({ ...app, analytics: 1 }, 'example.com'), /true or false/);
 });
 
 test('apps: a path of a static site goes to an app, out of reach of the site\'s headers and cache rules', () => {
