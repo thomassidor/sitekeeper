@@ -28,61 +28,71 @@ const commands = {
   check: require('../lib/commands/check'),
 };
 
-const HELP = `hostctl <command>   (an option a command doesn't have is an error, and nothing is done)
+const HELP = `hostctl <command>: DNS zones, one server, its sites and apps, from the files in this repository.
+Starting from nothing? hostctl setup. An option a command doesn't have is an error, and nothing is done.
 
+Start and check
   setup [--check]           from nothing to a first site that is live, step by step: asks for what it needs, and
                             goes on where it was when run again; --check only says what is done and what comes next
-
-  check                     the whole configuration, locally: server.yaml, zones, sites, apps
+  check                     the whole configuration, locally: server.yaml, zones, sites, apps. Run it after a change
   doctor                    check every token in .env: does it work, can it write (changes nothing)
-
   health [--quiet]          is everything all right: sites, certificates, domains, DNS, server, backups, NAS
                             (read-only; exit code 1 if not; --quiet prints only what isn't)
 
-  dns add <domain> [--project <name>]   write dns/<domain>.yaml: the domain and www at your server, plus the records
-                            it visibly has now (mail and so on)
-  dns pull <zone> [--project <name>]
-  dns plan [zone]
-  dns apply <zone> [--mail] [--yes]
-  dns verify [zone] [--via local|server] [--against ns1,ns2]
-                            old vs new nameservers, authoritative answers only (all zones if none given)
-  dns lookup <name> [type] [--server host|ip] [--norec]
+DNS (dns/<zone>.yaml)
+  dns add <domain> [--project <name>]   write the domain's zone file: the domain and www at your server, plus the
+                            records it visibly has now (mail and so on)
+  dns pull <zone> [--project <name>]    write the zone file from what Hetzner has now (replaces the file)
+  dns plan [zone]           what apply would change at Hetzner (all zones if none given)
+  dns apply <zone> [--mail] [--yes]     make Hetzner match the file: also deletes what isn't in it. A dry run without
+                            --yes; refuses changes to mail's records without --mail
+  dns verify [zone] [--via local|server] [--against ns1,ns2]   before a switch of nameservers: the file's records on
+                            the old ones and on Hetzner's, authoritative answers only (all zones if none given)
+  dns lookup <name> [type] [--server host|ip] [--norec]   one DNS question (type A, asked at 1.1.1.1, if not given)
   dns delegation <domain>   NS and DS records at the registry (the parent zone)
-  whois <domain> [--raw]
+  whois <domain> [--raw]    registrar, expiry, nameservers; --raw prints the registry's whole answer
 
-  server status | plan | apply [--yes]   the server at Hetzner vs server/server.yaml (backups, Cloud Firewall)
+Server (server/server.yaml)
+  server status             the server at Hetzner: type, price, backups, protection, firewall
+  server plan               what apply would change there (name, backups, protection, Cloud Firewall)
+  server apply [--yes]      make it so; a dry run without --yes
   server trust              pin a new server's host keys in server/known_hosts, once you say they're right (in a terminal)
   server bootstrap [--first | --run | --duo | --pack <file>]   print the commands you run to set up the server as root;
                             --first does it on a new server, in one login as root with your own key (in a terminal);
                             --run does it every later time, as the admin user;
                             --pack writes server/ as the server gets it, for doing it by hand;
                             --duo runs it with the bootstrap key once duo_user approves it in Duo Mobile (optional)
-  site add <domain>         write sites/<domain>/site.yaml (live: false)
+
+Sites (sites/<domain>/site.yaml)
+  site add <domain>         write its site.yaml (live: false)
+  deploy <domain> --dir <build> [--dry-run]   upload changed files as a new release and switch to it; --dry-run
+                            shows what it would upload and remove, and the old releases it would delete, and does nothing
+  rollback <domain> [--to <release>]   back to the release before, or to the one you name
+  site releases <domain>    the releases on the server, and which one is current
   site config <domain>      print the Caddy config site.yaml generates
   site install <domain>     put that config on the server (shape-checked and validated there, then reloaded)
+  site check <domain> [--paths /,/a/] [--compare live|<url>]   fetch paths as served on the server
   site live <domain>        put it on its real address: checks that its DNS points at the server, writes live: true,
                             installs it and waits for https to answer
   site remove <domain> [--files]   take its config off the server; --files also deletes /srv/sites/<domain>
                             (only for a site no longer in sites/; deletes data, so ask the owner first)
-  site check <domain> [--paths /,/a/] [--compare live|<url>]   fetch paths as served on the server
-  site releases <domain>
-  deploy <domain> --dir <build> [--dry-run]   upload changed files as a new release and switch to it; --dry-run
-                            shows what it would upload and remove, and the old releases it would delete, and does nothing
-  rollback <domain> [--to <release>]
 
-  app check                 every server/apps/<app>/compose.yaml in the allowed shape (local)
+Apps (server/apps/<app>/)
+  app check                 every compose.yaml in the allowed shape (local)
   app deploy <app> --tag <tag>   pull the image, start it, wait for healthy; back to the old tag if not
   app rollback <app>        back to the tag before
-  app status | logs | backup <app>
+  app status <app>          its tag, state, the names of its secrets, and its backups
+  app logs <app>            the last 200 lines
+  app backup <app>          back up its SQLite database now (it also happens every night)
   app restore <app> --file <db>   replace the app's SQLite database with a local file (the app is
                             stopped meanwhile; the old database is kept in its backups folder)
   app restore <app> --backup <name>   the same from one of the app's backups on the server (app status lists them)
-  app remove <app> [--delete-data] [--yes]   take an app off the server that is no longer in server/apps: a last
-                            backup, then its container, images, configuration and secrets go. Its data and
-                            backups stay, unless --delete-data (ask the owner first). Shows it all without --yes
   app secret <app> <KEY>    set a secret on the server, value on stdin (never in git, never printed). Only a
                             name in secrets: in its app.yaml; a new name needs a bootstrap run first
   app login <user>          log the server's Docker in to app_registry, for private images (token on stdin)
+  app remove <app> [--delete-data] [--yes]   take an app off the server that is no longer in server/apps: a last
+                            backup, then its container, images, configuration and secrets go. Its data and
+                            backups stay, unless --delete-data (ask the owner first). Shows it all without --yes
 `;
 
 (async () => {
