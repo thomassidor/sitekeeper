@@ -62,7 +62,7 @@ records:
 
 | `type` | What it is | Its own settings |
 |---|---|---|
-| `static` | Files you upload with `hostctl deploy`. | `spa`, `cache`, `redirects`, `analytics`, `apps` |
+| `static` | Files you upload with `hostctl deploy`. | `spa`, `not_found`, `cache`, `redirects`, `analytics`, `apps` |
 | `app` | An [app](#serverappsapp) answers every request. | `app`, `analytics` |
 | `redirect` | A domain that only sends visitors to another. | `to`, `redirects` |
 | `status` | The server's state as JSON, for a dashboard ([more](status-json.md)). | none |
@@ -96,10 +96,11 @@ apps:                  # paths of the site that are apps
 ```
 
 - `spa: true` is for a single-page app with routes of its own: a path without a file gets `/index.html`. Otherwise it gets a 404.
+- `not_found: true` shows the site's own `404.html` for a path without a file, still as a 404. Without it, that page is empty. `deploy` then refuses a folder without a `404.html`. Link its styles and pictures from the root (`/style.css`), since it's shown at any path. It doesn't go with `spa`.
 - `analytics: true` sends `/_tk/` to an app of yours named [tallykeeper](https://github.com/thomassidor/tallykeeper), and leaves it out of the access log. Your pages load `/_tk/script.js`, so a Content-Security-Policy must allow scripts and connections to `'self'`. On an app's site everything else still goes to the app; the browser sends the app's cookies along when it loads the script, so an app with a sign-in does better to send its page views itself, without them.
 - `apps` sends `/demo` and everything under it to the app, with the path unchanged, so the app has to know the path it's under. The site's own headers and cache rules don't apply there.
 
-**What `deploy` takes:** a folder with an `index.html`. `/about` is the file `about/index.html`. Files and folders whose name begins with a dot are left out, except `.well-known`, and so are symlinks. An error, such as a 404, has an empty page.
+**What `deploy` takes:** a folder with an `index.html`. `/about` is the file `about/index.html`. Files and folders whose name begins with a dot are left out, except `.well-known`, and so are symlinks. An error has an empty page, but for a 404 with `not_found`.
 
 **An app's site and a redirect**
 

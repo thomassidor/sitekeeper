@@ -8,7 +8,7 @@
 # A site file may hold only what hostctl generates from site.yaml (lib/sites.js), exactly as it
 # writes it: site blocks for domain names, its own root under /srv/sites/<domain>/current,
 # file_server, encode, headers with plain values, cache matchers (by path, and whether the file
-# exists), redirects (every path, or matched paths to https://<domain>{uri}), the error handler, an access log to
+# exists), redirects (every path, or matched paths to https://<domain>{uri}), the error handlers (a 404's may serve the site's /404.html), an access log to
 # /var/log/caddy/<domain>.access.log, and a proxy to an app on 127.0.0.1:4300-4399 (the whole site,
 # /_tk/* without logging, for tallykeeper, or a path that is an app), or the root /srv/status (a status site, sitekeeper-status's
 # file). No import, no other root, no other proxy, no
@@ -90,6 +90,7 @@ check() {
         elif [[ "$line" =~ ^header\ (@[a-z0-9]+\ )?\{$ ]]; then stack+=(header)
         elif [[ "$line" =~ ^@[a-z0-9]+\ \{$ ]]; then stack+=(matcher)
         elif [ "$line" = "handle_errors {" ]; then stack+=(errors)
+        elif [ "$line" = "handle_errors 404 {" ]; then stack+=(notfound)
         elif [ "$line" = "log {" ]; then stack+=(log)
         else die "line $n: not allowed in a site block: $line"; fi ;;
       log)
@@ -111,6 +112,10 @@ check() {
         if [ "$line" = "header {" ]; then stack+=(header)
         elif [ "$line" = 'respond "" {err.status_code}' ]; then :
         else die "line $n: not allowed in handle_errors: $line"; fi ;;
+      notfound)
+        if [ "$line" = "header {" ]; then stack+=(header)
+        elif [[ "$line" == "rewrite * /404.html" || "$line" == "file_server" ]]; then :
+        else die "line $n: not allowed in handle_errors 404: $line"; fi ;;
     esac
   done < "$file"
   [ ${#stack[@]} -eq 0 ] || die "a block is not closed"
