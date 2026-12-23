@@ -6,7 +6,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CODE="$(cd "$HERE/../.." && pwd)"
-IP=127.0.0.2 # the "server's" address: ports 22, 80 and 443 there lead into the machine
+IP=10.77.0.2 # the server's address, on a network of its own with this machine (10.77.0.1)
 IMAGES=https://cloud-images.ubuntu.com/releases/26.04/release
 IMAGE=ubuntu-26.04-server-cloudimg-amd64.img
 
@@ -35,12 +35,26 @@ runcmd:
   - systemd-run --unit=test-certificates /root/test-certificates
 EOF
     printf 'instance-id: first-setup\nlocal-hostname: ubuntu-4gb-hel1-1\n' > meta-data
-    cloud-localds seed.img user-data meta-data
-    fwd=""
-    for port in 22 80 443; do fwd="$fwd,hostfwd=tcp:$IP:$port-:$port"; done
+    cat > network <<EOF
+version: 2
+ethernets:
+  main:
+    match: { macaddress: "52:54:00:77:00:02" }
+    addresses: [$IP/24]
+    routes: [{ to: default, via: 10.77.0.1 }]
+    nameservers: { addresses: [1.1.1.1, 8.8.8.8] }
+EOF
+    cloud-localds --network-config=network seed.img user-data meta-data
+    ip tuntap add dev sk0 mode tap
+    ip addr add 10.77.0.1/24 dev sk0
+    ip link set sk0 up
+    sysctl -q -w net.ipv4.ip_forward=1
+    iptables -t nat -A POSTROUTING -s 10.77.0.0/24 ! -d 10.77.0.0/24 -j MASQUERADE
+    iptables -I FORWARD -i sk0 -j ACCEPT
+    iptables -I FORWARD -o sk0 -j ACCEPT
     qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 3072 -display none -serial file:console.log \
       -drive file=disk.img,if=virtio -drive file=seed.img,if=virtio,format=raw \
-      -nic "user,model=virtio-net-pci$fwd" -daemonize -pidfile qemu.pid
+      -nic tap,ifname=sk0,script=no,downscript=no,model=virtio-net-pci,mac=52:54:00:77:00:02 -daemonize -pidfile qemu.pid
     ;;
   switch)
     ssh_deploy() { ssh -i ~/.ssh/sitekeeper_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "deploy@$IP" "$@"; }
