@@ -68,5 +68,5 @@ test('put_sudoers keeps the file there was when visudo refuses the new one', { s
 
 test('no pipe in bootstrap.sh ends in something that stops reading early', () => {
   const lines = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8').split('\n');
-  assert.deepStrictEqual(lines.filter((l) => !/^\s*#/.test(l) && /\|\s*(head\b|grep\s+-\w*[qm])/.test(l)), []);
+  assert.deepStrictEqual(lines.filter((l) => !/^\s*#/.test(l) && /(?<!\|)\|\s*(head\b|grep\s+-\w*[qm])/.test(l)), []);
 });
