@@ -52,7 +52,7 @@ EOF
     W="$(mktemp -d)"
     cd "$W"
     trap 'if [ -s qemu.pid ]; then kill "$(cat qemu.pid)"; fi' EXIT
-    curl -fsS --retry 3 -O "$IMAGES/$IMAGE" -O "$IMAGES/SHA256SUMS"
+    curl -fsSL --retry 3 -O "$IMAGES/$IMAGE" -O "$IMAGES/SHA256SUMS"
     grep " \*\?$IMAGE\$" SHA256SUMS | sha256sum -c -
     mv "$IMAGE" disk.img
     qemu-img resize -q disk.img 12G

@@ -280,5 +280,5 @@ test('an option that takes a value needs one, and keeps any = in it', () => {
   const run = (...args) => spawnSync(process.execPath, [HOSTCTL, ...args], { encoding: 'utf8', env: { ...process.env, SITEKEEPER_ROOT: path.join(__dirname, '..', 'examples') } });
   assert.match(run('app', 'deploy', 'tallykeeper', '--tag').stderr, /--tag needs a value/);
   assert.match(run('app', 'deploy', 'tallykeeper', '--tag=').stderr, /--tag needs a value/);
-  assert.match(run('deploy', 'example.com', '--dir=/nowhere/a=b').stderr, /\/nowhere\/a=b has no index\.html/);
+  assert.match(run('deploy', 'example.com', '--dir=/nowhere/a=b').stderr, /[\\/]nowhere[\\/]a=b has no index\.html/);
 });
