@@ -52,7 +52,7 @@ def run(argv, talk, code=0, within=60):
         os.chdir(o.folder)
         os.execvp(argv[0], argv)
     seen, rest = '', list(talk)
-    until = time.time() + within
+    quick, until = within, time.time() + within
     while True:
         if time.time() > until:
             fail(f'waited {within} s for {rest[0][0]!r}' if rest else f'still running after {within} s', seen)
@@ -67,6 +67,10 @@ def run(argv, talk, code=0, within=60):
             sys.stdout.write(text)
             sys.stdout.flush()
             seen += text
+            if 'Bootstrapping ' in text:  # only this may take long
+                within, until = o.slow, time.time() + o.slow
+            if 'The server is set up' in text:
+                within, until = quick, time.time() + quick
         while rest and re.search(rest[0][0], seen):
             pattern, reply = rest.pop(0)
             seen = seen[re.search(pattern, seen).end():]
@@ -133,7 +137,7 @@ if REAL:
 password = [(r'New password: ', SUDO), (r'Retype new password: ', SUDO)]
 if not REAL:
     # The stand-in's first bootstrap stops halfway, when hostctl's own login works already. That isn't done.
-    run(['node', 'sitekeeper/bin/hostctl', 'setup'], talk + password + [(r'bootstrap ended with exit 1', None)], code=1, within=o.slow)
+    run(['node', 'sitekeeper/bin/hostctl', 'setup'], talk + password + [(r'bootstrap ended with exit 1', None)], code=1)
     run(['bin/hostctl', 'setup', '--check'], [(r'next  \[7/12\]', None)], code=1)
     talk = [(r'\[6/12\][^\n]*in server/known_hosts', None)]
 talk += password + [
@@ -149,7 +153,7 @@ talk += password + [
     (r'Live: release', None),
     (r'hydrogen\.ns\.hetzner\.com[\s\S]*It has now: ns1\.old-host\.example', None),
 ]
-run(['node', 'sitekeeper/bin/hostctl', 'setup'], talk, within=o.slow)
+run(['node', 'sitekeeper/bin/hostctl', 'setup'], talk)
 
 # From here on with the folder's own hostctl, as the README and setup itself say.
 HOSTCTL = ['bin/hostctl']
@@ -176,7 +180,7 @@ run(HOSTCTL + ['rollback', DOMAIN], [(r'live release', None)])
 if REAL:
     # Root is locked out now; later changes go through admin and the sudo password.
     run(HOSTCTL + ['server', 'bootstrap', '--first'], [(r'Enter passphrase for key[^\n]*: ', PASS), (r'Permission denied[\s\S]*server bootstrap --run', None)], code=1)
-    run(HOSTCTL + ['server', 'bootstrap', '--run'], [(r'Enter passphrase for key[^\n]*: ', PASS), (r'(?i)\[sudo[^\n]*: ', SUDO), (r"deploy and admin can log in with their keys; root can't", None)], within=o.slow)
+    run(HOSTCTL + ['server', 'bootstrap', '--run'], [(r'Enter passphrase for key[^\n]*: ', PASS), (r'(?i)\[sudo[^\n]*: ', SUDO), (r"deploy and admin can log in with their keys; root can't", None)])
 
 # Nothing secret where git would take it, and no second key or token after all those runs.
 status = subprocess.run(['git', 'status', '--short', '--ignored', '-uall'], cwd=o.folder, capture_output=True, text=True).stdout
