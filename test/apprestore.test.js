@@ -42,11 +42,17 @@ case "$*" in
   *" ps -q"*) [ -e "${root}/running" ] && echo abc123 ;;
   *" stop"*|*" down "*) rm -f "${root}/running" ;;
   *" start"*) touch "${root}/running" ;;
-  *" up -d"*) [ ! -e "${root}/up-fails" ] || { echo "no space left on device" >&2; exit 1; }; touch "${root}/running" ;;
+  *" up -d"*) [ ! -e "${root}/up-fails" ] || { echo "no space left on device" >&2; exit 1; }; touch "${root}/running"
+    # A version named in the file migrates changes the database when it starts.
+    if grep -qx "TAG=$(cat "${root}/migrates" 2>/dev/null)" "${apps}/demo/.env"; then sqlite3 "${data}/demo/data/demo.db" "UPDATE t SET v = v || '+migrated'"; fi ;;
   "inspect -f {{.State.Running}}"*) [ -e "${root}/running" ] && echo true || echo false ;;
-  inspect*) if grep -qx "TAG=$(cat "${root}/bad" 2>/dev/null)" "${apps}/demo/.env"; then echo unhealthy; else echo healthy; fi ;;
+  inspect*)
+    if grep -qx "TAG=$(cat "${root}/bad" 2>/dev/null)" "${apps}/demo/.env"; then echo unhealthy
+    # Any other version can't read a database that one has changed.
+    elif [ -e "${root}/migrates" ] && ! grep -qx "TAG=$(cat "${root}/migrates")" "${apps}/demo/.env" && sqlite3 "${data}/demo/data/demo.db" 'SELECT v FROM t' | grep -q migrated; then echo unhealthy
+    else echo healthy; fi ;;
   *" config --images") [ ! -e "${root}/config-fails" ] || exit 1; if [ -n "$TAG" ]; then echo "example.test/demo:$TAG"; exit; fi; sed 's/^TAG=/example.test\\/demo:/' "${apps}/demo/.env" ;;
-  *" pull"*) sed 's/^TAG=/example.test\\/demo /' "${apps}/demo/.env.try" >> "${root}/images" ;;
+  *" pull"*) ! grep -qx TAG=9.9.9 "${apps}/demo/.env.try" || exit 1; sed 's/^TAG=/example.test\\/demo /' "${apps}/demo/.env.try" >> "${root}/images" ;;
   "image ls --format {{.Tag}} "*) awk -v r="\${*: -1}" '$1 == r { print $2 }' "${root}/images" | sort -u ;;
   "image rm "*)
     ref="\${*: -1}"
@@ -519,4 +525,123 @@ test('a backup that is told to stop leaves no copy behind', { skip: why }, async
       assert.deepStrictEqual(backupsOf(s), [], signal);
     }
   } finally { s.done(); }
+});
+
+// 2.0.0 is live and has changed the database so that 1.0.0 can't read it; the backup is from just before.
+const BEFORE = 'demo-20261221T084221Z.db';
+function migrated() {
+  const s = setup({ running: true, compose: 'services: {}\n' });
+  s.db = path.join(s.data, 'data', 'demo.db');
+  fs.writeFileSync(s.db, makeDb(s.root, 'before'));
+  fs.chownSync(s.db, UID, UID);
+  fs.mkdirSync(path.join(s.data, 'backups'), { mode: 0o700 });
+  fs.copyFileSync(s.db, path.join(s.data, 'backups', BEFORE));
+  fs.writeFileSync(path.join(s.root, 'migrates'), '2.0.0');
+  const r = s.run(['deploy', 'demo', '2.0.0']);
+  assert.strictEqual(r.status, 0, String(r.stderr));
+  assert.strictEqual(valueIn(s.db), 'before+migrated');
+  return s;
+}
+const asides = (s) => fs.readdirSync(path.join(s.data, 'backups')).filter((n) => n.startsWith('before-restore-'));
+
+test('restore with a tag goes back past a version that changed the database, which deploy and restore alone can\'t', { skip: why }, () => {
+  for (const [from, input] of [[BEFORE, () => ''], ['-', (s) => fs.readFileSync(path.join(s.data, 'backups', BEFORE))]]) {
+    const s = migrated();
+    try {
+      // Why the option is there: the old version alone fails on the new database, and a restore alone
+      // starts the new one, which changes the backup's database too.
+      assert.match(String(s.run(['deploy', 'demo', '1.0.0']).stderr), /back on 2\.0\.0/);
+      assert.strictEqual(s.run(['restore', 'demo', BEFORE], '').status, 0);
+      assert.strictEqual(valueIn(s.db), 'before+migrated');
+
+      const r = s.run(['restore', 'demo', from, '1.0.0'], input(s));
+      assert.strictEqual(r.status, 0, String(r.stderr));
+      assert.match(String(r.stdout), /demo is running 1\.0\.0 \(healthy\)/);
+      assert.strictEqual(valueIn(s.db), 'before');
+      assert.deepStrictEqual(tags(s), ['TAG=1.0.0', 'TAG=2.0.0']);
+      assert.strictEqual(valueIn(path.join(s.data, 'backups', BEFORE)), 'before');
+      assert.strictEqual(asides(s).length, 1);
+      assert.strictEqual(valueIn(path.join(s.data, 'backups', asides(s)[0], 'demo.db')), 'before+migrated');
+    } finally { s.done(); }
+  }
+});
+
+test('restore with a tag that fails puts the database and the version from before back', { skip: why }, () => {
+  const s = migrated();
+  try {
+    fs.writeFileSync(path.join(s.root, 'bad'), '1.0.0');
+    fs.rmSync(path.join(s.root, 'migrates')); // so 2.0.0 leaves the database as it finds it
+    fs.writeFileSync(`${s.db}-shm`, 'x');
+    const r = s.run(['restore', 'demo', BEFORE, '1.0.0'], '');
+    assert.notStrictEqual(r.status, 0);
+    assert.match(String(r.stderr), /1\.0\.0 did not become healthy with the restored database; back on 2\.0\.0 and the old database/);
+    assert.strictEqual(fs.readFileSync(`${s.db}-shm`, 'utf8'), 'x');
+    fs.rmSync(`${s.db}-shm`);
+    assert.strictEqual(valueIn(s.db), 'before+migrated');
+    assert.strictEqual(fs.statSync(s.db).uid, UID);
+    assert.deepStrictEqual(tags(s), ['TAG=2.0.0', 'TAG=1.0.0']);
+    assert.ok(fs.existsSync(path.join(s.root, 'running')));
+    assert.deepStrictEqual(asides(s), []);
+    assert.strictEqual(valueIn(path.join(s.data, 'backups', BEFORE)), 'before');
+  } finally { s.done(); }
+});
+
+test('restore with a tag starts the app also when it was down, and stops nothing for a tag it can\'t get', { skip: why }, () => {
+  const s = migrated();
+  try {
+    fs.rmSync(path.join(s.root, 'running'));
+    assert.strictEqual(s.run(['restore', 'demo', BEFORE, '1.0.0'], '').status, 0);
+    assert.ok(fs.existsSync(path.join(s.root, 'running')));
+    const stops = () => (s.log().match(/ stop/g) || []).length;
+    const before = stops();
+    for (const [tag, msg] of [['../x', /not an image tag/], ['9.9.9', /could not pull demo:9\.9\.9/]]) {
+      const r = s.run(['restore', 'demo', BEFORE, tag], '');
+      assert.notStrictEqual(r.status, 0);
+      assert.match(String(r.stderr), msg);
+    }
+    assert.strictEqual(stops(), before);
+    assert.deepStrictEqual(tags(s), ['TAG=1.0.0', 'TAG=2.0.0']);
+    // Only restore takes a fourth argument.
+    assert.match(String(s.run(['deploy', 'demo', '1.0.0', 'x']).stderr), /too many arguments/);
+  } finally { s.done(); }
+});
+
+test('restore with a tag is also the way out when neither version runs on the database', { skip: why }, () => {
+  const s = migrated();
+  try {
+    // 2.0.0 changed the database and then failed, so deploy went back to 1.0.0, which can't read it.
+    fs.writeFileSync(path.join(s.apps, '.env'), 'TAG=1.0.0\n');
+    fs.writeFileSync(path.join(s.root, 'bad'), '2.0.0');
+    assert.match(String(s.run(['deploy', 'demo', '2.0.0']).stderr), /2\.0\.0 failed, and going back to 1\.0\.0 failed too/);
+    fs.rmSync(path.join(s.root, 'running'), { force: true });
+    const r = s.run(['restore', 'demo', BEFORE, '1.0.0'], '');
+    assert.strictEqual(r.status, 0, String(r.stderr));
+    assert.strictEqual(valueIn(s.db), 'before');
+    assert.strictEqual(tags(s)[0], 'TAG=1.0.0');
+  } finally { s.done(); }
+});
+
+test('hostctl app restore passes the tag on, and only with a database', { skip: process.platform !== 'linux' && 'the stand-in ssh is a bash script' }, () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-restore-tag-'));
+  try {
+    fs.writeFileSync(path.join(bin, 'ssh'), '#!/bin/bash\necho "$*" >> "$HOME/asked"\ngrep -a "^sudo" >> "$HOME/asked"\nexit 0\n', { mode: 0o755 });
+    const db = path.join(bin, 'x.db');
+    fs.writeFileSync(db, 'SQLite format 3\0 and more');
+    const run = (...args) => {
+      fs.rmSync(path.join(bin, 'asked'), { force: true });
+      const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'hostctl'), 'app', 'restore', 'tallykeeper', ...args], { encoding: 'utf8', env: { ...process.env, SITEKEEPER_ROOT: path.join(__dirname, '..', 'examples'), HOME: bin, PATH: `${bin}:${process.env.PATH}` } });
+      return { ...r, asked: fs.existsSync(path.join(bin, 'asked')) ? fs.readFileSync(path.join(bin, 'asked'), 'utf8') : '' };
+    };
+    const backup = 'tallykeeper-20261221T084221Z.db';
+    assert.match(run('--backup', backup).asked, /sitekeeper-app restore tallykeeper tallykeeper-20261221T084221Z\.db$/m);
+    assert.match(run('--backup', backup, '--tag', '0.9.1').asked, /sitekeeper-app restore tallykeeper tallykeeper-20261221T084221Z\.db 0\.9\.1$/m);
+    assert.match(run('--file', db).asked, /sitekeeper-app restore tallykeeper$/m);
+    assert.match(run('--file', db, '--tag', '0.9.1').asked, /sitekeeper-app restore tallykeeper - 0\.9\.1$/m);
+    for (const [args, msg] of [[['--backup', backup, '--tag', 'a;b'], /--tag <image tag/], [['--files', db, '--tag', '0.9.1'], /--file or --backup/], [['--tag', '0.9.1'], /app restore <app> --file/]]) {
+      const r = run(...args);
+      assert.strictEqual(r.status, 1);
+      assert.match(r.stderr, msg);
+      assert.strictEqual(r.asked, '');
+    }
+  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
 });

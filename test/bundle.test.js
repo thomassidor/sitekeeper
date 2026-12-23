@@ -79,7 +79,7 @@ test('a configuration repo: bootstrap.sh and sbin/ from the code, the rest from 
   fs.writeFileSync(path.join(config, 'bootstrap.sh'), 'echo not this one\n');
   fs.writeFileSync(path.join(config, 'apps', 'x', 'app.yaml'), 'name: x\n');
   const { files, tar } = bundle.pack(code, config);
-  assert.deepStrictEqual(files.map((f) => f.name), ['apps/x/app.yaml', 'bootstrap.sh', 'sbin/helper', 'server.yaml']);
+  assert.deepStrictEqual(files.map((f) => f.name), ['apps/x/app.yaml', 'server.yaml', 'bootstrap.sh', 'sbin/helper']);
   const text = require('node:zlib').gunzipSync(tar).toString('latin1');
   assert.match(text, /echo code/);
   assert.match(text, /name: mine/);
