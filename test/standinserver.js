@@ -25,12 +25,14 @@ function setup() {
   fs.writeFileSync(path.join(bin, 'ssh'), `#!/bin/bash
 cmd="\${@: -1}"
 [ "$1" = -V ] && exit 0
-# A server that starts out new (NEW, for setup.test.js): deploy gets in only once root has run bootstrap.
+# A server that starts out new (NEW, for setup.test.js): deploy gets in only once root has run bootstrap,
+# and the first run of that stops halfway.
 if [ -n "$NEW" ]; then
   case "$*" in
     *" root@"*) read -r -s -p "New password: " a; echo; read -r -s -p "Retype new password: " b; echo
       [ -n "$a" ] && [ "$a" = "$b" ] || exit 1
-      touch "$NEW"; exit 0;;
+      if [ ! -e "$NEW" ]; then touch "$NEW"; echo "bootstrap: stopped halfway" >&2; exit 1; fi
+      mkdir -p "$NEW.sshd"; touch "$NEW.sshd/01-sitekeeper.conf"; exit 0;;
   esac
   [ -e "$NEW" ] || { echo "deploy@server: Permission denied (publickey)." >&2; exit 255; }
 fi
@@ -38,6 +40,7 @@ fi
 if [ -n "$FAIL" ] && [[ "$cmd" == *"$FAIL"* ]]; then echo "stand-in failure" >&2; exit 1; fi
 if [ -n "$BEFORE" ] && [[ "$cmd" == *"$BEFORE_CMD"* ]]; then ${AS_DEPLOY} bash -c "$BEFORE"; fi
 cmd=\${cmd//\\/srv\\/sites/${srv}}; cmd=\${cmd//\\/srv\\/uploads/${up}}; cmd=\${cmd//\\/usr\\/local\\/sbin/${bin}}; cmd=\${cmd//\\/etc\\/caddy\\/sites/${caddy}}
+cmd=\${cmd//\\/etc\\/ssh\\/sshd_config.d/$NEW.sshd}
 if [[ "$cmd" == "sudo -n "* ]]; then exec bash -c "\${cmd#sudo -n }"; fi
 exec ${AS_DEPLOY} bash -c "$cmd"
 `, { mode: 0o755 });

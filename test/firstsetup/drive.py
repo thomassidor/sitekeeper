@@ -130,12 +130,18 @@ if REAL:
         (r'Retype new password: ', 'something else'),
         (r'Once more', None),
     ]
-talk += [
-    (r'New password: ', SUDO),
-    (r'Retype new password: ', SUDO),
+password = [(r'New password: ', SUDO), (r'Retype new password: ', SUDO)]
+if not REAL:
+    # The stand-in's first bootstrap stops halfway, when hostctl's own login works already. That isn't done.
+    run(['node', 'sitekeeper/bin/hostctl', 'setup'], talk + password + [(r'bootstrap ended with exit 1', None)], code=1, within=o.slow)
+    run(['bin/hostctl', 'setup', '--check'], [(r'next  \[7/12\]', None)], code=1)
+    talk = [(r'\[6/12\][^\n]*in server/known_hosts', None)]
+talk += password + [
     (r'The server is set up, and hostctl gets in', None),
     (r'turn on Hetzner backups[\s\S]*create Cloud Firewall[\s\S]*Go ahead\?', 'y'),
     (r'Domain \(like example.com\): ', f'https://www.{DOMAIN}/'),
+    (r"second project's token[^\n]*: ", TOKEN),
+    (r"the server's own project", None),
     (r"second project's token[^\n]*: ", DNS_TOKEN),
     (r'Saved in \.env as HETZNER_TOKEN_DNS', None),
     (r'192\.0\.2\.80[\s\S]*Kept from[\s\S]*old-host[\s\S]*_domainkey[\s\S]*Go ahead\?', 'y'),

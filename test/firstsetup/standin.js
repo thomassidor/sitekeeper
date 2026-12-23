@@ -32,7 +32,7 @@ if (FILE) {
     const done = (more) => { save(s); return answer(201, { action: { id: 1, status: 'success', command: 'x' }, ...more }); };
     const server = s.servers.find((x) => String(x.id) === id);
     if (a === 'servers') {
-      if (!id) return answer(200, { servers: s.servers });
+      if (!id) return answer(200, { servers: token === s.dnsToken ? [] : s.servers });
       if (!server) return refuse(404, 'not_found');
       if (method === 'GET') return answer(200, { server });
       if (method === 'PUT') { Object.assign(server, given); return done({ server }); }

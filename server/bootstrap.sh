@@ -142,6 +142,8 @@ cloud_init_after_rename /etc/systemd/system
 log "Time zone (server.yaml's timezone, UTC if none; automatic reboots happen at 04:30 in it)"
 TZ_NAME="$(setting timezone '[A-Za-z0-9_+/-]*')"
 TZ_NAME="${TZ_NAME:-UTC}"
+# A name from before a city was renamed (Asia/Calcutta) is in a package of its own; many computers still give those.
+[ -e "/usr/share/zoneinfo/$TZ_NAME" ] || apt-get install -y -q tzdata-legacy || true
 [ -e "/usr/share/zoneinfo/$TZ_NAME" ] || die "unknown time zone \"$TZ_NAME\" in server.yaml"
 [ "$(timedatectl show -p Timezone --value)" = "$TZ_NAME" ] || timedatectl set-timezone "$TZ_NAME"
 
