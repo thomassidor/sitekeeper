@@ -220,7 +220,10 @@ ADMIN="${ADMIN:-admin}"
 [ "$ADMIN" != deploy ] && [ "$ADMIN" != bootstrap ] && [ "$ADMIN" != root ] || die "admin_user can't be $ADMIN"
 log "Users: deploy (hostctl) and $ADMIN (you: sudo with a password)"
 id deploy >/dev/null 2>&1 || useradd -m -s /bin/bash deploy
-id "$ADMIN" >/dev/null 2>&1 || useradd -m -s /bin/bash "$ADMIN"
+# Ubuntu's cloud image has a group "admin" already, and useradd won't make a user of that name without being told to use it.
+if ! id "$ADMIN" >/dev/null 2>&1; then
+  if getent group "$ADMIN" >/dev/null; then useradd -m -s /bin/bash -g "$ADMIN" "$ADMIN"; else useradd -m -s /bin/bash "$ADMIN"; fi
+fi
 usermod -aG sudo "$ADMIN"
 # deploy: commands only. `restrict` turns off port, agent and X11 forwarding and ~/.ssh/rc;
 # `pty` gives back a terminal for an interactive look.
