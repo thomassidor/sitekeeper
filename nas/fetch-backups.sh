@@ -61,9 +61,11 @@ setup() {
   say "sh $CONF_DIR/fetch-backups.sh"
 }
 
-# Only this key, only the pinned host key, and nothing from anyone's ssh settings.
+# Only this key, only the pinned host key, and nothing from anyone's ssh settings. HostKeyAlgorithms: DSM's ssh
+# asks for the server's ECDSA key first, which isn't the pinned one, and then takes it for a changed key.
 server() {
   ssh -F /dev/null -i "$CONF_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+    -o HostKeyAlgorithms=ssh-ed25519 \
     -o UserKnownHostsFile="$CONF_DIR/known_hosts" -o GlobalKnownHostsFile=/dev/null \
     -o ConnectTimeout=20 -o ServerAliveInterval=15 "offsite@$SERVER" "$@" < /dev/null
 }
