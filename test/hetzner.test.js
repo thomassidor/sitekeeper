@@ -5,7 +5,7 @@ const { client } = require('../lib/hetzner');
 const doctor = require('../lib/commands/doctor');
 
 const answer = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
-const refused = answer(403, { error: { code: 'forbidden', message: 'insufficient permissions' } });
+const refused = answer(401, { error: { code: 'unauthorized', message: 'not allowed because token is readonly' } });
 const invalid = answer(422, { error: { code: 'invalid_input', message: 'invalid input in field name' } });
 
 test('canWrite: asks for a zone without a name, and reads the refusal', async () => {
@@ -13,14 +13,16 @@ test('canWrite: asks for a zone without a name, and reads the refusal', async ()
   const ask = (res) => client('t', { fetchImpl: async (url, o) => { asked.push([o.method, url, o.body]); return res; } }).canWrite();
   assert.strictEqual(await ask(invalid), true);
   assert.strictEqual(await ask(refused), false);
-  assert.strictEqual(await ask(answer(503, {})), null);
+  assert.match(await ask(answer(401, { error: { message: 'unable to authenticate' } })), /401: unable to authenticate/);
+  assert.match(await ask(answer(503, {})), /503/);
   assert.deepStrictEqual(asked[0], ['POST', 'https://api.hetzner.cloud/v1/zones', '{}']);
 });
 
-test('a refused write names the read-only token as the likely reason, a refused read does not', async () => {
+test('a write refused for a read-only token says what it needs, another refusal does not', async () => {
   const api = client('t', { fetchImpl: async () => refused });
-  await assert.rejects(api.changeZoneTTL('example.com', 60), /403.*read-only/);
-  await assert.rejects(api.getZone('example.com'), (e) => /403/.test(e.message) && !/read-only/.test(e.message));
+  await assert.rejects(api.changeZoneTTL('example.com', 60), /401.*token that can write/);
+  const wrong = client('t', { fetchImpl: async () => answer(401, { error: { message: 'unable to authenticate' } }) });
+  await assert.rejects(wrong.changeZoneTTL('example.com', 60), (e) => /401/.test(e.message) && !/can write/.test(e.message));
 });
 
 // doctor against a made-up project, with nothing but its token in the environment.

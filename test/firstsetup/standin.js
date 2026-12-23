@@ -28,7 +28,8 @@ if (FILE) {
     // Two projects: the server's, and one that holds only zones.
     if (method === 'POST' && a === 'zones' && given.name && token !== s.dnsToken) throw new Error('a zone in the server\'s project');
     if (a !== 'zones' && id && token === s.dnsToken) throw new Error('the DNS token used for the server');
-    if (method !== 'GET' && token === s.readOnlyToken) return refuse(403, 'forbidden');
+    // As Hetzner says it (seen 2026-12-23).
+    if (method !== 'GET' && token === s.readOnlyToken) return answer(401, { error: { code: 'unauthorized', message: 'not allowed because token is readonly' } });
     const done = (more) => { save(s); return answer(201, { action: { id: 1, status: 'success', command: 'x' }, ...more }); };
     const server = s.servers.find((x) => String(x.id) === id);
     if (a === 'servers') {
