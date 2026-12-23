@@ -116,6 +116,14 @@ test('a comment line goes, a # line in a here-document stays', () => {
   assert.strictEqual(sent('cat <<EOF > f\n# kept\nEOF\nread -r a <<< "$b"\n# gone\n'), 'cat <<EOF > f\n# kept\nEOF\nread -r a <<< "$b"\n');
 });
 
+test('indentation goes too, but not in a here-document', () => {
+  assert.strictEqual(bundle.forTransport('sbin/x', Buffer.from('#!/bin/bash\nif a; then\n  cat <<EOF\n  text\nEOF\n\tb\nfi\n')).toString(), '#!/bin/bash\nif a; then\ncat <<EOF\n  text\nEOF\nb\nfi\n');
+});
+
+test('key files travel without comment lines, and with every key', () => {
+  assert.strictEqual(bundle.forTransport('authorized_keys', Buffer.from('# whose\nssh-ed25519 A me # home\n\n#ssh-ed25519 B\nssh-ed25519 C')).toString(), 'ssh-ed25519 A me # home\n\nssh-ed25519 C');
+});
+
 test('YAML files travel without comments, but only when they still mean the same', () => {
   const plain = '# a comment\nname: demo   # goes\n  # indented comment\nport: 4360\n';
   assert.strictEqual(bundle.forTransport('apps/demo/app.yaml', Buffer.from(plain)).toString(), 'name: demo\nport: 4360\n');
@@ -125,5 +133,5 @@ test('YAML files travel without comments, but only when they still mean the same
   // The same after a value; then only the comment lines go.
   assert.strictEqual(bundle.forTransport('apps/demo/compose.yaml', Buffer.from('# gone\na: "b # c"\nd: 1 # stays\n')).toString(), 'a: "b # c"\nd: 1 # stays\n');
   // Other files are untouched.
-  assert.strictEqual(bundle.forTransport('authorized_keys', Buffer.from('# key\nssh-ed25519 A\n')).toString(), '# key\nssh-ed25519 A\n');
+  assert.strictEqual(bundle.forTransport('duo.txt', Buffer.from('# a\n  b\n')).toString(), '# a\n  b\n');
 });
