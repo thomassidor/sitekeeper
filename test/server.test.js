@@ -87,3 +87,27 @@ test("bootstrap.sh makes cloud-init's hotplug rule skip Docker's devices, once, 
   assert.strictEqual(fs.readFileSync(other, 'utf8'), 'SUBSYSTEM=="net", RUN+="/bin/true"\n');
   assert.strictEqual(run(path.join(d, 'none')).status, 0, 'no rule at all is fine');
 });
+
+test("bootstrap.sh has cloud-init wait for netplan's rename, and clears old failures only when it installs that", { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
+  const start = src.indexOf('cloud_init_after_rename() {');
+  const fn = src.slice(start, src.indexOf('\n}\n', start) + 3);
+  assert.ok(start > 0 && fn.endsWith('}\n'), 'the function is in bootstrap.sh');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-rename-'));
+  const calls = path.join(d, 'calls');
+  // a stand-in systemctl: cloud-init-main and -network have failed, the others haven't
+  const systemctl = `systemctl() { echo "$*" >> "${calls}"; case "$*" in "is-failed"*main*|"is-failed"*network*) return 0;; "is-failed"*) return 1;; esac; }`;
+  const run = () => {
+    fs.writeFileSync(calls, '');
+    const r = spawnSync('bash', ['-c', `set -euo pipefail\n${systemctl}\n${fn}cloud_init_after_rename "$1"`, 'x', d], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return fs.readFileSync(calls, 'utf8').split('\n').filter((l) => l && !l.startsWith('is-failed'));
+  };
+  assert.deepStrictEqual(run(), ['daemon-reload', 'reset-failed cloud-init-main.service', 'reset-failed cloud-init-network.service']);
+  const dir = path.join(d, 'cloud-init-local.service.d');
+  const conf = fs.readFileSync(path.join(dir, '10-sitekeeper.conf'), 'utf8');
+  assert.match(conf, /^\[Unit\]\nAfter=netplan-configure\.service$/m);
+  assert.match(conf, /^\[Service\]\nExecStartPre=-\/usr\/bin\/udevadm settle --timeout=10$/m);
+  assert.deepStrictEqual(run(), [], 'a second run changes nothing and leaves later failures to be seen');
+  assert.deepStrictEqual(fs.readdirSync(dir), ['10-sitekeeper.conf']);
+});
