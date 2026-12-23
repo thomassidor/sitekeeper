@@ -154,6 +154,16 @@ test('bad values are refused', () => {
   assert.throws(() => validate({ ...base, cache: [{ paths: ['/a b'], value: 'x' }] }, 'example.com'), /odd characters/);
 });
 
+test('not_found: a 404 has the page /404.html, with the headers of every error; the other errors stay empty', () => {
+  const c = caddyConfig(validate({ ...base, live: true, not_found: true }, 'example.com'));
+  const headers = '\t\theader {\n\t\t\tX-Content-Type-Options "nosniff"\n\t\t\tCache-Control "no-store"\n\t\t\t-Server\n\t\t}\n';
+  assert.ok(c.includes(`\thandle_errors 404 {\n${headers}\t\trewrite * /404.html\n\t\tfile_server\n\t}\n\n\thandle_errors {\n${headers}\t\trespond "" {err.status_code}\n\t}\n`));
+  assert.doesNotMatch(caddyConfig(validate(base, 'example.com')), /404/);
+  assert.throws(() => validate({ ...base, not_found: true, spa: true }, 'example.com'), /not_found doesn't go with spa/);
+  assert.throws(() => validate({ ...base, not_found: '/404.html' }, 'example.com'), /not_found is true or false/);
+  assert.throws(() => validate({ domain: 'example.dk', type: 'redirect', to: 'https://example.com', not_found: true }, 'example.dk'), /a redirect has no not_found/);
+});
+
 test('deploy changes: new, changed, removed, unchanged', () => {
   const live = { 'a.html': { sha256: '1' }, 'b.css': { sha256: '2' }, 'old.js': { sha256: '3' } };
   const next = { 'a.html': { sha256: '1' }, 'b.css': { sha256: '9' }, 'new.js': { sha256: '4' } };

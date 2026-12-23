@@ -42,6 +42,23 @@ test('a deploy that fails leaves no release behind, and rollback goes to the one
   } finally { s.done(); }
 });
 
+test('a site with not_found needs a 404.html to deploy', { skip }, () => {
+  const s = setup();
+  try {
+    const conf = path.join(s.root, 'conf');
+    fs.cpSync(path.join(__dirname, '..', 'examples'), conf, { recursive: true });
+    const yaml = path.join(conf, 'sites', 'example.com', 'site.yaml');
+    fs.writeFileSync(yaml, fs.readFileSync(yaml, 'utf8').replace('# not_found: true', 'not_found: true'));
+    s.write('index.html', 'one');
+    const without = s.run(['deploy', 'example.com', '--dir', s.build], { SITEKEEPER_ROOT: conf });
+    assert.strictEqual(without.status, 1);
+    assert.match(without.stderr, /has no 404\.html/);
+    s.write('404.html', 'not here');
+    ok(s.run(['deploy', 'example.com', '--dir', s.build], { SITEKEEPER_ROOT: conf }));
+    assert.strictEqual(s.live(), 'one');
+  } finally { s.done(); }
+});
+
 test('deploy --dry-run says what a deploy does, and changes nothing', { skip }, () => {
   const s = setup();
   const tree = () => spawnSync('find', [s.root, '-printf', '%P %y %i %n %s %T@ %l\n'], { encoding: 'utf8' }).stdout.split('\n').sort();

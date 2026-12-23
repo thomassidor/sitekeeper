@@ -26,6 +26,8 @@ test('every site hostctl knows passes, live and in preview', { skip: !hasBash &&
   }
   const spa = validate({ domain: 'example.com', type: 'static', spa: true, aliases: ['www.example.com'], cache: [{ paths: ['/a/*'], value: 'x' }, { default: true, value: 'no-cache' }], headers: { 'X-A': 'b' } }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(spa)).status, 0);
+  const notFound = validate({ domain: 'example.com', type: 'static', not_found: true, headers: { 'X-A': 'b' } }, 'example.com');
+  for (const live of [true, false]) assert.strictEqual(check('example.com', caddyConfig({ ...notFound, live })).status, 0);
   const moved = validate({ domain: 'example.com', type: 'static', live: true, redirects: [{ paths: ['/a', '/a/*'], to: 'https://art.example.com' }] }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(moved)).status, 0);
   const tracked = validate({ domain: 'example.com', type: 'static', live: true, analytics: true }, 'example.com');
@@ -78,6 +80,11 @@ test('configs that reach beyond the site are refused', { skip: !hasBash && 'no b
     'example.com {\n\t@a {\n\t\tfile {\n\t\t\troot /var/lib/caddy\n\t\t}\n\t}\n}\n',
     'example.com {\n\t@a {\n\t\tfile {path} {uri}\n\t}\n}\n',
     'example.com {\n\theader @app0 {\n\t\troot * /var/lib/caddy\n\t}\n}\n',
+    // The 404 page: /404.html from the site's own root, nothing else.
+    'example.com {\n\thandle_errors 404 {\n\t\trewrite * /{path}\n\t\tfile_server\n\t}\n}\n',
+    'example.com {\n\thandle_errors 404 {\n\t\troot * /var/lib/caddy\n\t\tfile_server\n\t}\n}\n',
+    'example.com {\n\thandle_errors 404 {\n\t\treverse_proxy 127.0.0.1:2019\n\t}\n}\n',
+    'example.com {\n\thandle_errors 500 {\n\t\tfile_server\n\t}\n}\n',
     // Moved paths: only to https://<domain>{uri}, nothing else from the request.
     'example.com {\n\tredir @a http://evil.com{uri} permanent\n}\n',
     'example.com {\n\tredir @a https://evil.com/{path} permanent\n}\n',

@@ -5,6 +5,7 @@ type: static
 live: false          # preview on the server's 127.0.0.1:8080 first; true puts it on the real address
 aliases: [www.example.com]
 spa: false
+# not_found: true    # a path without a file shows the site's own 404.html (without spa)
 cache:
   - { paths: ["/assets/*"], value: "public, max-age=31536000, immutable" }
   - { default: true, value: "no-cache" }
