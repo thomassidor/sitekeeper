@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sitekeeper: hosting you can rebuild from git</title>
-<meta name="description" content="A small hosting platform kept in git: Hetzner DNS as YAML, one hardened Hetzner server with Caddy, static deploys and small apps, all through one command-line tool. Written to be run by a coding agent, with a person approving anything risky.">
+<meta name="description" content="Your websites on a server of your own: DNS, the server, static sites and small apps, described by files in git and run with one command-line tool. Written to be run by a coding agent, with a person approving anything risky.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="sitekeeper: hosting you can rebuild from git">
+<meta property="og:description" content="Your websites on a server of your own: DNS, the server, static sites and small apps, described by files in git and run with one command-line tool. Written to be run by a coding agent, with a person approving anything risky.">
+<meta property="og:url" content="https://sitekeeper.thomassidor.com/">
 <meta name="color-scheme" content="light dark">
 <link rel="canonical" href="https://sitekeeper.thomassidor.com/">
 <link rel="icon" href="mark.svg" type="image/svg+xml">
@@ -18,12 +22,20 @@
 
 <header class="hero">
   <div class="wrap">
-    <p class="brand"><img src="mark.svg" alt="" width="28" height="28"> sitekeeper</p>
+    <div class="top">
+      <p class="brand"><img src="mark.svg" alt="" width="28" height="28"> sitekeeper</p>
+      <nav class="toc" aria-label="On this page">
+        <a href="#how">How it works</a>
+        <a href="#what">Features</a>
+        <a href="#start">Set up</a>
+        <a href="#commands">Commands</a>
+      </nav>
+    </div>
     <h1>Hosting you can rebuild from git.</h1>
-    <p class="lede">DNS zones as YAML, one hardened Hetzner server running Caddy, static sites deployed in atomic releases, and small apps in locked-down containers. Every change goes through one command-line tool, <code>hostctl</code>, so the repository always describes the whole platform. It's written to be operated by a coding agent, with a person approving anything risky.</p>
+    <p class="lede">sitekeeper runs your websites on a server of your own: the domains' DNS, the server itself, static sites and small apps. Text files in one folder describe all of it, and one command-line tool, <code>hostctl</code>, makes the real thing match them. Run it by hand, or let a coding agent do it while you approve what matters.</p>
     <p class="cta">
-      <a class="button" href="https://github.com/thomassidor/sitekeeper">Source on GitHub</a>
-      <a class="button ghost" href="#start">Set one up</a>
+      <a class="button" href="#start">Set one up</a>
+      <a class="button ghost" href="https://github.com/thomassidor/sitekeeper">Source on GitHub</a>
     </p>
     <pre class="term" aria-label="Example: deploying a site with hostctl"><span class="p">$</span> hostctl deploy example.com --dir dist
 example.com: 17 files locally; live release 2026-12-13T19-57-17Z
@@ -35,55 +47,99 @@ example.com: 17 files locally; live release 2026-12-13T19-57-17Z
 
 <main>
 
+<section class="wrap" id="how">
+  <h2>How it works</h2>
+  <ol class="flow">
+    <li>
+      <h3>Describe it</h3>
+      <p>Your domains, sites and server are a handful of text files in a folder of yours, kept in git. sitekeeper sits inside it as a part of its own, so an update never touches your files.</p>
+    </li>
+    <li>
+      <h3>See what changes</h3>
+      <p><code>hostctl</code> checks the files on your own computer. What a change of DNS or of the server's settings will do is shown as a plan, before anything is sent.</p>
+    </li>
+    <li>
+      <h3>Make it so</h3>
+      <p>The same tool sends it to Hetzner's DNS and to your server. Nothing is changed by hand, so the folder always says what is running, and can set up a new server if the old one is lost.</p>
+    </li>
+  </ol>
+</section>
+
+<section class="wrap" id="for-you">
+  <h2>Is it for you?</h2>
+  <div class="fit">
+    <div>
+      <h3>Yes, if you</h3>
+      <ul class="ticks">
+        <li>have a few sites on domains of your own, static or with small apps</li>
+        <li>want to control the server they're on, without looking after it every day: it updates itself</li>
+        <li>like to see a change before it's made</li>
+        <li>want a coding agent to do the work, within limits</li>
+      </ul>
+    </div>
+    <div>
+      <h3>No, if you need</h3>
+      <ul class="ticks no">
+        <li>more than one server, or no downtime at all</li>
+        <li>another host than Hetzner, which has both the DNS and the server</li>
+        <li>WordPress, PHP or a big database</li>
+        <li>mailboxes: email stays with your mail provider</li>
+        <li>a control panel to click in</li>
+      </ul>
+    </div>
+  </div>
+  <p class="cost">sitekeeper is free. You pay Hetzner for the server every month, and a registrar for your domain.</p>
+</section>
+
 <section class="wrap" id="what">
   <h2>What it does</h2>
   <div class="grid">
     <article>
-      <h3>DNS as YAML</h3>
-      <p>One file per zone. <code>dns plan</code> diffs it against Hetzner's DNS API, <code>dns apply</code> pushes it. Mail records (MX, SPF, DKIM, DMARC) need an explicit <code>--mail</code>.</p>
+      <h3>DNS in a file</h3>
+      <p>One file per domain. <code>dns plan</code> shows what would change at Hetzner, and <code>dns apply</code> sends it. The records email depends on need an extra yes: <code>--mail</code>.</p>
     </article>
     <article>
       <h3>A server from a script</h3>
-      <p><code>bootstrap.sh</code> brings a fresh Ubuntu server into shape: keys-only SSH, root login off, a restricted deploy user, unattended upgrades, a firewall and a tightened Caddy.</p>
+      <p>A new Ubuntu server is set up in one run: logins with keys only, a firewall, updates that install themselves, and a user for <code>hostctl</code> that can do little else.</p>
     </article>
     <article>
-      <h3>Deploys without rsync</h3>
-      <p>sha256 manifests decide what changed. Only those files go up, with <code>tar</code> over <code>ssh</code>, into a hardlinked release. Every file is checked, a root helper refuses any link out of the release, then <code>current</code> switches atomically.</p>
+      <h3>Deploys all at once</h3>
+      <p>Only changed files are uploaded, and every one is checked. Then the whole new version goes live in one step. Three are kept, so going back is one command.</p>
     </article>
     <article>
       <h3>Preview first</h3>
-      <p>A site with <code>live: false</code> is served only on the server's loopback, next to the live one. <code>site check --compare live</code> compares the two before you switch.</p>
+      <p>A new site is served only on the server itself until you say so. <code>site check --compare live</code> compares it with the one it replaces.</p>
     </article>
     <article>
-      <h3>A constrained Caddy</h3>
-      <p>A site is static, an app, a domain that only redirects, or the server's status, with aliases, cache rules, headers and 301s for old paths. A path of a static site can be an app of its own. Caddy configs are generated from its <code>site.yaml</code> and installed by a root helper that accepts only files shaped the way hostctl writes them, then validates and reloads.</p>
+      <h3>HTTPS by itself</h3>
+      <p>Caddy gets and renews the certificates. Other names, redirects, headers and cache rules are a few lines in the site's <code>site.yaml</code>.</p>
     </article>
     <article>
       <h3>Small apps</h3>
-      <p>One container per app: an image you publish, a port on loopback, its own data folder, read-only, no capabilities. Deployed by tag with a health check and a way back; SQLite backed up nightly; secrets kept on the server only, under names you list.</p>
-    </article>
-    <article>
-      <h3>Your setup, apart</h3>
-      <p>Keep your zones, sites and keys in a repo of your own, with sitekeeper as a submodule. You follow its improvements without mixing your setup into it.</p>
-    </article>
-    <article>
-      <h3>Analytics on your own origin</h3>
-      <p><code>analytics: true</code> on a site proxies <code>/_tk/</code> to a tallykeeper app on the same server, left out of the access log. No third party sees your visitors.</p>
+      <p>One locked-down container per app. A new version has to be healthy, or the old one comes back. SQLite databases are backed up every night, and secrets stay on the server.</p>
     </article>
     <article>
       <h3>One health check</h3>
-      <p><code>hostctl health</code> looks at every site and certificate, domain expiry and delegation, DNS drift, pending updates and reboots, services, backups (the server's, and how old each app's newest one is), and a Synology NAS at home if you have one. Exit code 1 if anything is off. In between, the server writes its own state as JSON every minute, at a secret address a dashboard can poll.</p>
+      <p><code>hostctl health</code> looks at sites, certificates, domains, DNS, updates and backups. The server also writes its state as JSON every minute, for a dashboard.</p>
+    </article>
+    <article>
+      <h3>Your own analytics</h3>
+      <p><code>analytics: true</code> on a site counts its visitors with a tallykeeper app on the same server. No third party sees them.</p>
+    </article>
+    <article>
+      <h3>Help with moving</h3>
+      <p><code>dns verify</code> compares the records in a domain's file on your old nameservers and the new ones, so you know they agree before you switch.</p>
     </article>
   </div>
 </section>
 
 <section class="wrap" id="zone">
-  <h2>A zone is a file</h2>
-  <p>Records live next to the code that pushes them, with comments that say why they're there. A change is a diff you can read before it reaches the nameservers.</p>
+  <h2>A domain is a file</h2>
+  <p>A domain's DNS records are lines you can read, with comments that say why they're there. You see a change before it reaches the nameservers.</p>
   <div class="pair">
     <pre class="code" aria-label="A zone file"><span class="c"># dns/example.com.yaml</span>
 <span class="k">zone:</span> example.com
-<span class="k">project:</span> sites
+<span class="k">project:</span> dns
 <span class="k">ttl:</span> 3600
 <span class="k">records:</span>
   <span class="c"># Docs, on the same server.</span>
@@ -101,43 +157,6 @@ example.com: 1 change(s)
   + docs CNAME ttl=zone ["example.com."]
   <span class="ok">done</span> + docs CNAME ttl=zone ["example.com."]</pre>
   </div>
-</section>
-
-<section class="wrap" id="agent">
-  <h2>Made for an agent, with a person in charge</h2>
-  <p>The repository's <code>CLAUDE.md</code> is the agent's operating manual: how the platform is built, and the rules for changing it. It works just as well by hand.</p>
-  <ul class="ticks">
-    <li><strong>Everything through hostctl.</strong> No changes by hand on the server, in DNS or in Caddy. If the tool can't do something, it's extended in the repo first.</li>
-    <li><strong>Plan before apply.</strong> DNS changes are shown as a plan, and mail records are applied only after an explicit approval.</li>
-    <li><strong>A short leash for the deploy user.</strong> Its key can't tunnel or forward, and it may run only a few root helpers. Host keys are pinned in the repo.</li>
-    <li><strong>The person keeps the keys.</strong> Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.</li>
-    <li><strong>Root only with their approval.</strong> Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile. The push doesn't say which run it is, so approving it trusts the agent's machine.</li>
-  </ul>
-</section>
-
-<section class="wrap" id="commands">
-  <h2>The commands</h2>
-  <p>Node.js 20 or later, one dependency (<code>yaml</code>), no build step. Works on Linux and Windows alike.</p>
-  <dl class="cmds">
-    <dt><code>hostctl setup [--check]</code></dt>
-    <dd>From nothing to a first site that is live, step by step. <code>--check</code> only says what is done and what comes next.</dd>
-    <dt><code>hostctl dns add|plan|apply|verify [zone]</code></dt>
-    <dd>Write a zone file for a domain, diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over.</dd>
-    <dt><code>hostctl server plan|apply|trust|bootstrap</code></dt>
-    <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; pin a new server's host keys; set the server up as root, or, optionally, once you approve it in Duo Mobile.</dd>
-    <dt><code>hostctl site add|install|live|check &lt;domain&gt;</code></dt>
-    <dd>Write a <code>site.yaml</code>, put its Caddy config on the server, put the site on its real address once its DNS is right, fetch what the server answers.</dd>
-    <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt; [--dry-run]</code></dt>
-    <dd>Upload the changed files as a new release, check every one, switch to it. Three releases are kept. <code>--dry-run</code> shows what it would do and changes nothing.</dd>
-    <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
-    <dd>Switch back to the release before.</dd>
-    <dt><code>hostctl app deploy|rollback|status|logs|backup &lt;app&gt;</code></dt>
-    <dd>Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. <code>app restore</code> puts a SQLite database you have, or one of the app's own backups, in place of the app's, keeping the old one.</dd>
-    <dt><code>hostctl check</code></dt>
-    <dd>Check the whole configuration locally: server, zones, sites and apps.</dd>
-    <dt><code>hostctl health [--quiet]</code></dt>
-    <dd>Is everything all right? Read-only, and quiet unless something isn't.</dd>
-  </dl>
 </section>
 
 <section class="wrap" id="start">
@@ -168,7 +187,75 @@ example.com: 1 change(s)
       <p>Set the three nameservers it shows where you bought the domain. When the change has come through, run <code>bin/hostctl setup</code> once more: it gets the certificate and puts the site on its address.</p>
     </li>
   </ol>
-  <p>The <a href="https://github.com/thomassidor/sitekeeper#set-one-up">README</a> says what you see at each step, what to do when something goes wrong, and how to update, back up and restore. Is the domain in use already? Read its part about that before you switch nameservers.</p>
+  <p>The <a href="https://github.com/thomassidor/sitekeeper#set-one-up">README</a> says what you see at each step, what to do when something goes wrong, and how to update, back up and restore. After that, there is a page with <a href="https://github.com/thomassidor/sitekeeper/blob/main/docs/settings.md">every setting</a> and a guide to <a href="https://github.com/thomassidor/sitekeeper/blob/main/docs/setup-by-hand.md#apps">adding an app</a>.</p>
+  <p class="note"><strong>Is the domain in use already, for a website or mail?</strong> Then every record it has must be in its file before you switch nameservers, or it stops working. <a href="https://github.com/thomassidor/sitekeeper#3-point-your-domain-at-it">How to check that</a></p>
+</section>
+
+<section class="wrap" id="agent">
+  <h2>Made for an agent, with a person in charge</h2>
+  <p>The repository's <a href="https://github.com/thomassidor/sitekeeper/blob/main/CLAUDE.md"><code>CLAUDE.md</code></a> is the manual for a coding agent such as Claude Code: how the platform is built, and the rules for changing it. It works just as well by hand.</p>
+  <ul class="ticks">
+    <li><strong>Everything through hostctl.</strong> No changes by hand on the server, in DNS or in Caddy. If the tool can't do something, it's extended in the repo first.</li>
+    <li><strong>Plan before apply.</strong> DNS changes are shown as a plan, and mail records are applied only after an explicit approval.</li>
+    <li><strong>A short leash for the deploy user.</strong> Its key can't tunnel or forward, and it may run only a few root helpers. Host keys are pinned in the repo.</li>
+    <li><strong>The person keeps the keys.</strong> Logins, payments, API tokens and running the bootstrap as root are theirs. The agent says exactly what to do, then checks the result.</li>
+    <li><strong>Root only with their approval.</strong> Optionally, the agent can start the bootstrap itself, but it runs only after the person approves it in Duo Mobile. The push doesn't say which run it is, so approving it trusts the agent's machine.</li>
+  </ul>
+</section>
+
+<section class="wrap" id="commands">
+  <h2>The commands</h2>
+  <p>Tested on Linux and Windows. It needs Node.js 20 or later, and has one dependency (<code>yaml</code>) and no build step. <code>hostctl help</code> has every command and option.</p>
+  <div class="cmds">
+    <div>
+      <h3>Start and check</h3>
+      <dl>
+        <dt><code>hostctl setup [--check]</code></dt>
+        <dd>From nothing to a first site that is live, step by step. <code>--check</code> only says what is done and what comes next.</dd>
+        <dt><code>hostctl check</code></dt>
+        <dd>Check all the files, on your own computer.</dd>
+        <dt><code>hostctl health [--quiet]</code></dt>
+        <dd>Is everything all right? Changes nothing, and with <code>--quiet</code> says only what isn't.</dd>
+        <dt><code>hostctl doctor</code></dt>
+        <dd>Check the API tokens: does each work, and can it write?</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>DNS and server</h3>
+      <dl>
+        <dt><code>hostctl dns add|pull &lt;domain&gt;</code></dt>
+        <dd>Write a domain's file: from what can be seen of it now, or from what Hetzner has.</dd>
+        <dt><code>hostctl dns plan|apply|verify [zone]</code></dt>
+        <dd>Show what would change, send it, or compare the old and new nameservers before a switch.</dd>
+        <dt><code>hostctl server plan|apply</code></dt>
+        <dd>Keep the server's name, backups, protection and firewall at Hetzner as <code>server.yaml</code> has them.</dd>
+        <dt><code>hostctl server trust|bootstrap</code></dt>
+        <dd>Recognize a new server, and set it up as root. That part is yours to run, or to approve on your phone.</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Sites</h3>
+      <dl>
+        <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt;</code></dt>
+        <dd>Upload the changed files, check them, and switch to the new version. <code>--dry-run</code> only shows what it would do.</dd>
+        <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
+        <dd>Switch back to the version before.</dd>
+        <dt><code>hostctl site add|install|check|live &lt;domain&gt;</code></dt>
+        <dd>Write a <code>site.yaml</code>, put it on the server, look at the preview, and go live once the DNS is right.</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Apps</h3>
+      <dl>
+        <dt><code>hostctl app deploy|rollback &lt;app&gt;</code></dt>
+        <dd>Start a version and wait until it's healthy, or go back to the one before.</dd>
+        <dt><code>hostctl app status|logs|backup|restore &lt;app&gt;</code></dt>
+        <dd>Look at it, back up its database, or put a backup in its place.</dd>
+        <dt><code>hostctl app secret|login|remove</code></dt>
+        <dd>Set a secret, log in to a private image registry, or take an app off the server.</dd>
+      </dl>
+    </div>
+  </div>
 </section>
 
 <section class="wrap" id="related">

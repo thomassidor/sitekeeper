@@ -1,6 +1,6 @@
 # Setting up by hand
 
-[`hostctl setup`](../README.md#set-one-up) takes you from nothing to a first site. Here is the same as separate commands, plus what it doesn't ask about. Commands run in your own folder, which has sitekeeper in `sitekeeper/`.
+[`hostctl setup`](../README.md#set-one-up) takes you from nothing to a first site. Here is the same as separate commands, plus what it doesn't ask about. What can go in each file is in [the settings](settings.md). Commands run in your own folder, which has sitekeeper in `sitekeeper/`.
 
 ## The steps
 
@@ -19,7 +19,7 @@ What `hostctl setup` does, in its order. You can do some of these yourself and l
    ssh-keygen -t ed25519 -f ~/.ssh/sitekeeper_admin           # yours, with a passphrase
    ```
    Add `sitekeeper_deploy.pub` to `server/authorized_keys`, and `sitekeeper_admin.pub` to `server/authorized_keys.admin`. (Yours is named after `admin_user`. If you give hostctl's a passphrase, ssh-agent has to hold it.)
-4. **The server.** Order it with `sitekeeper_admin.pub` as its SSH key, and fill in `server/server.yaml` from what `bin/hostctl doctor` lists: name, id, type, location and addresses. The other settings are explained in the file.
+4. **The server.** Order it with `sitekeeper_admin.pub` as its SSH key, and fill in `server/server.yaml` from what `bin/hostctl doctor` lists: name, id, type, location and addresses. The other settings are explained in the file, and in [the settings](settings.md).
 5. **Its host keys.** `bin/hostctl server trust` shows them and pins them in `server/known_hosts`.
 6. **Bootstrap.** `bin/hostctl server bootstrap --first` sets the server up as root, asks for a sudo password for your own user and turns root's login off. Every later time it's `--run`. `bin/hostctl server bootstrap` prints the same as `scp` and `ssh` commands.
 7. **Firewall, protection and backups.** `bin/hostctl server plan`, then `bin/hostctl server apply --yes`.
@@ -54,11 +54,37 @@ For when the server is gone and there is no image to restore.
 
 ## Apps
 
-Copy `sitekeeper/examples/server/apps/tallykeeper` to `server/apps/<name>/` and change it to your app. Set `app_registry` in `server.yaml`, run the bootstrap, then `bin/hostctl app deploy <name> --tag <tag>`, and add a site with `type: app`.
+An app is one container on your server: an image from a registry of yours, with a folder for its data. Good for a small service with an SQLite database; there is no other database, and only SQLite is backed up.
 
-The server pulls images without a login. For a private image, make a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`) and give it to the server once: `bin/hostctl app login <user>`, with the token on stdin. It's kept in root's Docker config there (mode 600) and only pulls use it.
+**The image** has to
 
-For the server's status as JSON, copy `sitekeeper/examples/sites/status.example.com` (see [the README](../README.md#the-servers-status-as-json)).
+- run as any user, not only root, and write nowhere but its data folder and `/tmp`
+- have a health check (`HEALTHCHECK` in its Dockerfile, or `healthcheck:` in `compose.yaml`) that passes within two minutes of a start. Without one, `app deploy` gives up on it.
+
+**To add one**
+
+1. Set `app_registry` in `server/server.yaml` to where your images are, such as `ghcr.io/you`.
+2. Copy `sitekeeper/examples/server/apps/tallykeeper` to `server/apps/<app>/`, and change both files to your app. [The settings](settings.md#serverappsapp) says what each line is. Then `bin/hostctl check`.
+3. Run the bootstrap, which puts the two files on the server: `bin/hostctl server bootstrap --run`.
+4. If it has secrets, set each one: `bin/hostctl app secret <app> <KEY>`, and paste the value. It goes to the server only.
+5. If the image is private, log the server in to the registry once: `bin/hostctl app login <user>`, and paste a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`). It's kept in root's Docker config there (mode 600), and only pulls use it.
+6. `bin/hostctl app deploy <app> --tag <tag>` starts it and waits until it's healthy.
+7. Give it an address: a CNAME or A record in `dns/`, and `sites/<domain>/site.yaml` with
+   ```yaml
+   domain: stats.example.com
+   type: app
+   app: tallykeeper
+   live: false
+   ```
+   Then `site install`, `site check` and `site live`, as for any site.
+
+**A new version** is `app deploy <app> --tag <new tag>`. If it doesn't become healthy, the old one is started again. `app rollback <app>` goes back later on.
+
+If a version changes the database so that the old one can't read it, run `app backup <app>` just before the deploy. The way back is then the backup and the old tag: `app restore <app> --backup <name>`, then `app deploy <app> --tag <old tag>`. `app status <app>` lists the backups.
+
+**A new secret, or a change in `app.yaml` or `compose.yaml`,** counts from the next `app deploy`, which can be of the same tag. A change in the files, or a new name in `secrets:`, needs a bootstrap run before that.
+
+**To remove one,** take it out of `server/apps/`, and take out or change the site that uses it (`site remove <domain>`). Run the bootstrap, then `app remove <app>`, which shows what it would delete, and again with `--yes`. Its data and backups stay on the server unless you add `--delete-data`.
 
 ## In sitekeeper's own folder
 
