@@ -109,7 +109,7 @@ Records live next to the code that pushes them, with comments that say why they'
 ```yaml
 # dns/example.com.yaml
 zone: example.com
-project: sites
+project: dns
 ttl: 3600
 records:
   # Docs, on the same server.
@@ -184,7 +184,7 @@ Run `bin/hostctl help` for every command. An option a command doesn't have is an
 
 ## Set one up
 
-You need a Hetzner Cloud account, one API token per Hetzner project, and an Ubuntu server there (tested on Ubuntu 26.04). A domain whose token lives somewhere less trusted, such as a NAS at home, belongs in a project of its own.
+You need a Hetzner Cloud account, one API token per Hetzner project, and an Ubuntu server there (tested on Ubuntu 26.04). A token reaches everything in its project, so keep your zones in another project than the server: then the token that changes DNS can't delete the server, and the server's own token can be read-only until you run `server apply`. A domain whose token lives somewhere less trusted, such as a NAS at home, belongs in a project of its own.
 
 ### 1. Clone and check
 

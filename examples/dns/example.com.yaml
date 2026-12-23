@@ -1,6 +1,6 @@
 # Copy to dns/<your zone>.yaml. `hostctl dns plan example.com` shows what apply would change.
 zone: example.com
-project: sites       # the Hetzner project the zone lives in (its token: HETZNER_TOKEN_SITES)
+project: dns         # the Hetzner project the zone lives in (its token: HETZNER_TOKEN_DNS), best not the server's
 ttl: 3600
 records:
   - name: "@"
