@@ -35,7 +35,16 @@ chmod +x "$HERE"/sbin/*
 export DEBIAN_FRONTEND=noninteractive
 
 log "Packages"
-apt-get update -q
+# A server's first minutes: cloud-init is still at it, and Ubuntu's own first update holds apt's locks.
+if command -v cloud-init >/dev/null; then timeout 300 cloud-init status --wait >/dev/null 2>&1 || true; fi
+apt-get() { command apt-get -o DPkg::Lock::Timeout=300 "$@"; }
+tries=0
+until apt-get update -q; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 10 ] || die "apt-get update keeps failing (see above)"
+  echo "apt is busy or a mirror didn't answer; again in 15 seconds"
+  sleep 15
+done
 apt-get install -y -q ufw unattended-upgrades bind9-dnsutils curl ca-certificates gnupg
 # Apps (server/apps/): Ubuntu's Docker and compose plugin, so unattended-upgrades patches them like
 # the rest; sqlite3 for the apps' nightly database backups.
@@ -232,8 +241,13 @@ keys "$ADMIN_KEYS" | put_keys "$ADMIN" "/home/$ADMIN"
 # $ADMIN needs a password for sudo, so a stolen SSH key alone can't become root.
 if ! passwd -S "$ADMIN" | awk '{exit !($2 == "P")}'; then
   [ -t 0 ] || die "$ADMIN has no password yet. Run this with ssh -t so it can ask for one."
-  echo "Choose a sudo password for $ADMIN (you'll type it when running bootstrap later):"
-  passwd "$ADMIN"
+  echo "Choose a sudo password for $ADMIN (you'll type it when running bootstrap later; nothing shows as you type):"
+  tries=0
+  until passwd "$ADMIN"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 3 ] || die "no password chosen. Nothing is lost: run bootstrap again"
+    echo "Once more:"
+  done
 fi
 
 log "Sites: /srv/sites/<domain>/{releases,current}, root's; deploy uploads to /srv/uploads"
@@ -410,7 +424,7 @@ for src in "$HERE"/apps/*/; do
   if ! out=$(TAG=check docker compose --project-directory "/etc/sitekeeper/apps/$app" -f "/etc/sitekeeper/apps/$app/compose.yaml" --env-file /dev/null config -q 2>&1); then
     echo "$out" >&2; die "$app: compose.yaml did not validate"
   fi
-  echo "$app: installed (start it with hostctl app deploy $app <tag>)"
+  echo "$app: installed (start it with hostctl app deploy $app --tag <tag>)"
 done
 for src in /etc/sitekeeper/apps/*/; do
   app=$(basename "$src")
