@@ -5,7 +5,7 @@
 
 Every change goes through one command-line tool, `hostctl`, so the repository always describes the whole platform. It's written to be operated by a coding agent such as Claude Code, with a person approving anything risky. It works just as well by hand.
 
-**[Website](https://sitekeeper.thomassidor.com)** · **[Set one up](#set-one-up)** · **[The commands](#the-commands)** · **[`CLAUDE.md`](CLAUDE.md)**
+**[Website](https://sitekeeper.thomassidor.com)** · **[Set one up](#set-one-up)** · **[Living with it](#living-with-it)** · **[The commands](#the-commands)** · **[`CLAUDE.md`](CLAUDE.md)**
 
 ```console
 $ hostctl deploy example.com --dir dist
@@ -167,13 +167,14 @@ A number the server couldn't read is `null`. Rates are averages over the minute 
 
 ## The commands
 
-Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar`. Windows (PowerShell or Git Bash) and Linux both work.
+Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar`. Windows and Linux both work (on Windows in PowerShell; Git Bash does for everything but `setup`, `server trust` and running the bootstrap).
 
 | Command | What it does |
 |---|---|
-| `hostctl dns plan\|apply\|verify [zone]` | Diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over. |
-| `hostctl server plan\|apply\|bootstrap` | Keep backups, protection and the Cloud Firewall in line with `server.yaml`; print the commands that (re)run the bootstrap as root, or, optionally, run it once you approve it in Duo Mobile. |
-| `hostctl site add\|install\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, fetch what the server answers. |
+| `hostctl setup [--check]` | From nothing to a first site that is live, step by step. Goes on where it was when run again; `--check` only says what is done and what comes next. |
+| `hostctl dns add\|plan\|apply\|verify [zone]` | Write a zone file for a domain, diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over. |
+| `hostctl server plan\|apply\|trust\|bootstrap` | Keep backups, protection and the Cloud Firewall in line with `server.yaml`; pin a new server's host keys; set the server up as root (`--first`, later `--run`), or, optionally, once you approve it in Duo Mobile. |
+| `hostctl site add\|install\|live\|check <domain>` | Write a `site.yaml`, put its Caddy config on the server, put the site on its real address once its DNS is right, fetch what the server answers. |
 | `hostctl deploy <domain> --dir <build> [--dry-run]` | Upload the changed files as a new release, check every one, switch to it. Three releases are kept. `--dry-run` shows what it would do and changes nothing. |
 | `hostctl rollback <domain>` | Switch back to the release before. |
 | `hostctl app deploy\|rollback\|status\|logs\|backup <app>` | Start an app's image at a tag and wait until it's healthy, or go back to the tag before. A deploy removes the app's older images. `app secret` sets a secret on the server only, if the app's `app.yaml` lists its name. `app restore` puts a SQLite database you have, or one of the app's own backups, in place of the app's. `app remove` takes an app off the server that is no longer in the configuration, and keeps its data unless told otherwise. |
@@ -184,78 +185,94 @@ Run `bin/hostctl help` for every command. An option a command doesn't have is an
 
 ## Set one up
 
-You need a Hetzner Cloud account, one API token per Hetzner project, and an Ubuntu server there (tested on Ubuntu 26.04). A domain whose token lives somewhere less trusted, such as a NAS at home, belongs in a project of its own.
+From nothing to a site on your own domain. One command, `hostctl setup`, takes you through it: it asks for what it needs, does the rest, and can be stopped and run again at any point. Count on an hour, plus the wait for your domain's nameservers.
 
-### 1. Clone and check
+**You need**
 
-```
-npm install
-npm test
-cp .env.example .env     # add your Hetzner token(s)
-bin/hostctl doctor       # checks the tokens, lists your zones and servers
-```
+- a computer with Linux, macOS or Windows, and on it [Node.js](https://nodejs.org) 20 or later, [git](https://git-scm.com) and `ssh` (on Linux and macOS it's there; on Windows 10 and 11 too, unless it was removed)
+- an account at [Hetzner](https://console.hetzner.com), and a way to pay: the server costs money every month
+- a domain, from any registrar
 
-### 2. Describe the server
+You don't need to know Linux or DNS. Everything is typed in a terminal: on Windows that's PowerShell, not Git Bash.
 
-- Fill in `server/server.yaml`: the server's id, name, addresses and project (see `examples/server/server.yaml`).
-- Make two SSH keys: `~/.ssh/sitekeeper_deploy` for hostctl and one for yourself. Put their public halves in `server/authorized_keys` and `server/authorized_keys.admin`.
-- Pin the server's host keys in `server/known_hosts`.
-
-### 3. Bootstrap it
-
-Run `bin/hostctl server bootstrap` and follow the commands it prints. The first run logs in as root and turns root login off at the end. Later runs use `--run`, as your own user.
-
-### 4. Add zones and sites
+### 1. Make a folder for your setup
 
 ```
-cp examples/dns/example.com.yaml dns/    # or: hostctl dns pull <zone>
-bin/hostctl dns plan
-bin/hostctl dns apply <zone>
-
-bin/hostctl site add <domain>            # writes sites/<domain>/site.yaml, live: false
-bin/hostctl site install <domain>
-bin/hostctl deploy <domain> --dir dist   # then set live: true and site install again
+mkdir my-hosting
+cd my-hosting
+git init
+git submodule add https://github.com/thomassidor/sitekeeper
+npm ci --prefix sitekeeper
+node sitekeeper/bin/hostctl setup
 ```
 
-Run `bin/hostctl check` after any change. For the server's status as JSON, copy `examples/sites/status.example.com` (see [The server's status as JSON](#the-servers-status-as-json)). For an app, copy `examples/server/apps/tallykeeper` to `server/apps/<name>/`, set `app_registry` in `server.yaml`, bootstrap, then `hostctl app deploy <name> --tag <tag>`. The server pulls images without a login. For a private image, make a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`) and give it to the server once: `hostctl app login <user>`, with the token on stdin. It's kept in root's Docker config there (mode 600) and only pulls use it.
+`my-hosting` is yours: your domains, sites and server settings go there, with sitekeeper itself in the folder `sitekeeper/`. The last line starts the setup. You see `[1/12]`, `[2/12]` and so on, and it stops at `[3/12]` to ask for a token.
 
-### 5. Optional: your configuration in a repo of its own
+### 2. Answer what it asks
 
-This lets you follow sitekeeper's improvements without mixing your setup into it. Your repo holds `dns/`, `sites/`, `server/` and `.env`, with sitekeeper as a submodule:
+| Step | What you do | Then you see |
+|---|---|---|
+| **3. Token** | In Hetzner's Console: make a project, then Security → API tokens → Generate API token, with **Read & Write**. Paste it. It isn't shown, and goes only into `.env`, which git leaves out. | `The token works.` |
+| **4. Keys** | Choose a passphrase for your own SSH key. hostctl's own key gets none: it can only publish sites and apps. | `Made …/.ssh/sitekeeper_admin` |
+| **5. Server** | Order a server: Servers → Add server, **Ubuntu 26.04**, and paste the line it shows under **SSH key**. Press Enter, and pick it from the list. | `Wrote server/server.yaml` |
+| **6. Host keys** | Say whether the server is the one it says it is. It explains how to check. | `Wrote server/known_hosts` |
+| **7. Setting up** | Type your key's passphrase, and a few minutes later choose a sudo password. Keep both in your password manager. | `The server is set up` |
+| **8. Firewall and backups** | Read the list and press Enter. | `done + create Cloud Firewall …` |
+| **9. Domain** | Give your domain, read the DNS records and press Enter. Nothing changes for visitors yet. | `created zone …` |
+| **10. Site** | Give the folder with your site (it has an `index.html`), or press Enter for a first page. | `Live: release …` |
+
+### 3. Point your domain at it
+
+Setup shows three nameservers. Log in where you bought the domain, and put them in place of the ones that are there.
+
+> [!IMPORTANT]
+> **Is the domain in use already, for a website or mail?** Then every record it has must be in `dns/<domain>.yaml` before you switch, or it stops working. Setup copies the ones it can see from outside, but nobody can see them all: compare the file with the list at the company that runs the domain's DNS now, add what's missing, and run setup again. `bin/hostctl dns verify <domain>` then compares the file on the old and the new nameservers.
+
+### 4. Go live
+
+The switch takes from a few minutes to a day or two. After that, in your folder:
 
 ```
-git submodule add https://github.com/thomassidor/sitekeeper sitekeeper
-(cd sitekeeper && npm ci)
-cp -r sitekeeper/examples/config-repo/. .   # bin/hostctl, .gitignore, CLAUDE.md
-bin/hostctl doctor
+bin/hostctl setup
 ```
 
-To update: `git submodule update --remote sitekeeper`, then commit. `bootstrap.sh` and its helpers come from the submodule; everything else in `server/` comes from your repo.
+(`bin\hostctl setup` on Windows, here and below.) It sees that the domain has arrived, gets a certificate, and ends with `All set up: https://<your domain>/`. If it's too early, it shows the nameservers again.
 
-### 6. Optional: let the agent start the bootstrap
+### When something goes wrong
 
-An agent can run the bootstrap while you're away from a terminal, but only after you approve it on your phone with [Duo](https://duo.com) (Duo Free is enough).
+Fix what the message says and run setup again: it starts from how things are, and leaves what's done alone. `bin/hostctl setup --check` only looks, and says what is done and what comes next.
 
-```mermaid
-sequenceDiagram
-  participant A as Agent
-  participant S as Server
-  participant P as Your phone (Duo Mobile)
-  A->>S: hostctl server bootstrap --duo (sends server/)
-  S-->>A: run 1a2b…: waiting for approval
-  S->>P: push "Are you logging in to UNIX Application?"
-  P-->>S: approve
-  S->>S: run bootstrap.sh as root
-```
+| It says | What to do |
+|---|---|
+| `npm.ps1 cannot be loaded` (Windows) | Write `npm.cmd` instead of `npm`. |
+| `No terminal here to ask questions in` (Windows) | Use PowerShell, not Git Bash. |
+| `this token can only read` | Make another token, with Read & Write. A token's permission can't be changed. |
+| `Still no server in this project` | The server is in another project than the token. Make a token in the server's project, or the server in the token's. |
+| `doesn't answer ssh` | A new server needs a minute. Is it running in the Console? |
+| `Permission denied` in step 7 | The server was ordered without the key. Delete it (it's empty), and order one with the key setup shows. To have setup ask again, copy `sitekeeper/server/server.yaml` over `server/server.yaml` and `sitekeeper/server/known_hosts` over `server/known_hosts`. |
+| `bootstrap ended with exit …` | The lines above it say why. It's safe to repeat. |
+| `goes to …, not (only) to your server` | The new DNS isn't seen everywhere yet, or a record still has the old address. Wait, then try again. |
+| `doesn't answer properly yet` | Caddy has no certificate yet, and keeps trying. Look again in ten minutes. |
 
-Denied, unanswered, or Duo unreachable: nothing runs. To set it up:
+Anything else: `bin/hostctl health` looks at every part and names what's off.
 
-- In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application".
-- Set `duo_user:` in `server/server.yaml` to that user's name.
-- On the agent's machine, make a key (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
-- Run the bootstrap yourself once (`--run`). It installs Duo Unix and asks for the application's keys and API hostname, which stay on the server.
+## Living with it
 
-The `bootstrap` key can start this one command and nothing else, and only one run can wait for approval at a time. The push doesn't say which run it is (Duo Mobile shows only the application, time and user), so approving one trusts whoever controls the agent's machine, which chooses what is sent. Approve only a run you just asked for, and deny any push you didn't expect: someone else has the key. The run's fingerprint (the start of the bundle's sha256) is printed and logged on the server (`/var/log/sitekeeper-bootstrap.log`) to tell runs apart afterwards. To turn it off, remove `duo_user` and bootstrap again.
+**Change your site.** `bin/hostctl deploy <domain> --dir <folder>` uploads what changed. `bin/hostctl rollback <domain>` goes back to the version before.
+
+**Another site.** For a new domain, `bin/hostctl dns add <domain>`, then `dns plan`, `dns apply <domain> --yes` (`--mail` too if it has mail records) and the nameservers. Then `site add`, `deploy`, `site install` and, once the DNS is there, `site live`. For a subdomain, add a CNAME to the zone file you have, and take the `www` alias out of its `site.yaml`.
+
+**Keep your folder safe.** `git add -A`, `git commit -m "My setup"`, and push it to a **private** repository. `.env` and your SSH keys aren't in it: keep the token and a copy of `~/.ssh/sitekeeper_*` in your password manager or another safe place.
+
+**From another computer.** Clone your repository with `git clone --recurse-submodules`, run `npm ci --prefix sitekeeper`, and copy `.env` and the `~/.ssh/sitekeeper_*` files there. `bin/hostctl setup --check` says whether anything is missing.
+
+**Update.** The server updates itself every night. For sitekeeper: `git submodule update --remote sitekeeper`, `npm ci --prefix sitekeeper`, `bin/hostctl check`, then commit. If `sitekeeper/server/` changed, run `bin/hostctl server bootstrap --run` as well.
+
+**Back up.** Hetzner keeps seven daily images of the server if you said yes to that. Your folder describes everything but the sites' files (keep their source) and the apps' data, which is backed up every night on the server itself.
+
+**Restore.** One bad deploy: `rollback`. An app's database: `bin/hostctl app restore <app> --backup <name>`. The whole server: in the Console, open the server, then Backups, and restore an image; its address stays. If the server is gone for good, [rebuild it from your folder](docs/setup-by-hand.md#a-new-server-in-place-of-the-old-one).
+
+**More:** [every step as a command of its own](docs/setup-by-hand.md), with the settings setup doesn't ask about · [apps](docs/setup-by-hand.md#apps) · [letting an agent start the bootstrap](docs/setup-by-hand.md#let-an-agent-start-the-bootstrap) · `bin/hostctl help`
 
 ## Layout
 
@@ -268,7 +285,7 @@ server/                bootstrap.sh and the root helpers (sbin/); server.yaml, S
 nas/                   the Synology certificate script
 examples/              a zone, sites, server.yaml and an app to copy from (and what the tests use);
                        config-repo/ to start a configuration repo of your own
-docs/                  the README banners
+docs/                  setup-by-hand.md, and the README banners
 website/               the project's page (sitekeeper.thomassidor.com): plain HTML and CSS;
                        related/ has the pictures of its Works well with cards (also in this README)
 ```

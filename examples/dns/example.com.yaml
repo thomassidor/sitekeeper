@@ -1,4 +1,4 @@
-# Copy to dns/<your zone>.yaml. `hostctl dns plan example.com` shows what apply would change.
+# Copy to dns/<your zone>.yaml, or have `hostctl dns add <domain>` write one with your server's addresses. `hostctl dns plan example.com` shows what apply would change.
 zone: example.com
 project: sites       # the Hetzner project the zone lives in (its token: HETZNER_TOKEN_SITES)
 ttl: 3600
@@ -12,16 +12,17 @@ records:
   - name: www
     type: CNAME
     values: ["example.com."]
-  # Mail at Proton. MX, SPF, DKIM and DMARC changes need `dns apply --mail`.
-  - name: "@"
-    type: MX
-    values: ["10 mail.protonmail.ch.", "20 mailsec.protonmail.ch."]
-  - name: "@"
-    type: TXT
-    values: ['"v=spf1 include:_spf.protonmail.ch -all"']
-  - name: _dmarc
-    type: TXT
-    values: ['"v=DMARC1; p=quarantine"']
+  # Mail: your provider gives you the values (these are Proton's). Leave them out if the domain has no mail.
+  # MX, SPF, DKIM and DMARC changes need `dns apply --mail`.
+  # - name: "@"
+  #   type: MX
+  #   values: ["10 mail.protonmail.ch.", "20 mailsec.protonmail.ch."]
+  # - name: "@"
+  #   type: TXT
+  #   values: ['"v=spf1 include:_spf.protonmail.ch -all"']
+  # - name: _dmarc
+  #   type: TXT
+  #   values: ['"v=DMARC1; p=quarantine"']
   # Only Let's Encrypt, and ZeroSSL (sectigo.com) that Caddy falls back to, may issue certificates.
   - name: "@"
     type: CAA

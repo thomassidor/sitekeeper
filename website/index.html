@@ -119,12 +119,14 @@ example.com: 1 change(s)
   <h2>The commands</h2>
   <p>Node.js 20 or later, one dependency (<code>yaml</code>), no build step. Works on Linux and Windows alike.</p>
   <dl class="cmds">
-    <dt><code>hostctl dns plan|apply|verify [zone]</code></dt>
-    <dd>Diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over.</dd>
-    <dt><code>hostctl server plan|apply|bootstrap</code></dt>
-    <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; print the commands that (re)run the bootstrap as root, or, optionally, run it once you approve it in Duo Mobile.</dd>
-    <dt><code>hostctl site add|install|check &lt;domain&gt;</code></dt>
-    <dd>Write a <code>site.yaml</code>, put its Caddy config on the server, fetch what the server answers.</dd>
+    <dt><code>hostctl setup [--check]</code></dt>
+    <dd>From nothing to a first site that is live, step by step. <code>--check</code> only says what is done and what comes next.</dd>
+    <dt><code>hostctl dns add|plan|apply|verify [zone]</code></dt>
+    <dd>Write a zone file for a domain, diff a zone file against Hetzner, push it, or compare old and new nameservers before switching a domain over.</dd>
+    <dt><code>hostctl server plan|apply|trust|bootstrap</code></dt>
+    <dd>Keep backups, protection and the Cloud Firewall in line with <code>server.yaml</code>; pin a new server's host keys; set the server up as root, or, optionally, once you approve it in Duo Mobile.</dd>
+    <dt><code>hostctl site add|install|live|check &lt;domain&gt;</code></dt>
+    <dd>Write a <code>site.yaml</code>, put its Caddy config on the server, put the site on its real address once its DNS is right, fetch what the server answers.</dd>
     <dt><code>hostctl deploy &lt;domain&gt; --dir &lt;build&gt; [--dry-run]</code></dt>
     <dd>Upload the changed files as a new release, check every one, switch to it. Three releases are kept. <code>--dry-run</code> shows what it would do and changes nothing.</dd>
     <dt><code>hostctl rollback &lt;domain&gt;</code></dt>
@@ -140,32 +142,33 @@ example.com: 1 change(s)
 
 <section class="wrap" id="start">
   <h2>Set one up</h2>
+  <p>From nothing to a site on your own domain. You need a computer with Node.js 20 or later, git and ssh, an account at <a href="https://console.hetzner.com">Hetzner</a> (the server costs money every month) and a domain. Then, in a terminal (on Windows: PowerShell):</p>
+  <pre class="term" aria-label="The commands that start the setup"><span class="p">$</span> mkdir my-hosting
+<span class="p">$</span> cd my-hosting
+<span class="p">$</span> git init
+<span class="p">$</span> git submodule add https://github.com/thomassidor/sitekeeper
+<span class="p">$</span> npm ci --prefix sitekeeper
+<span class="p">$</span> node sitekeeper/bin/hostctl setup</pre>
+  <p><code>hostctl setup</code> takes you through the rest. Stop whenever you like: run it again and it goes on where it was.</p>
   <ol class="steps">
     <li>
-      <h3>Clone and check</h3>
-      <p><code>npm install</code>, <code>npm test</code>, copy <code>.env.example</code> to <code>.env</code> with a Hetzner API token per project, then <code>hostctl doctor</code>.</p>
+      <h3>Token and keys</h3>
+      <p>Paste an API token from Hetzner (Read &amp; Write). Setup checks it, and makes two SSH keys: one for hostctl, and one for you with a passphrase you choose.</p>
     </li>
     <li>
-      <h3>Describe the server</h3>
-      <p>Fill in <code>server/server.yaml</code>, make a deploy key and an admin key, and pin the server's host keys in <code>server/known_hosts</code>.</p>
+      <h3>The server</h3>
+      <p>Order an Ubuntu 26.04 server with the key it shows, pick it from the list, and choose a sudo password while setup installs everything. Then it turns on the firewall, and backups if you want them.</p>
     </li>
     <li>
-      <h3>Bootstrap it</h3>
-      <p>Run <code>hostctl server bootstrap</code> and follow the commands it prints. The first run goes in as root and turns root login off at the end.</p>
+      <h3>Your domain and site</h3>
+      <p>Give your domain and look at the DNS records before they are sent. Give the folder with your site, or begin with a simple first page.</p>
     </li>
     <li>
-      <h3>Add zones and sites</h3>
-      <p>A zone file in <code>dns/</code>, then plan and apply. <code>site add</code>, <code>site install</code> and <code>deploy</code>; set <code>live: true</code> and install again to go live. <code>hostctl check</code> after any change.</p>
-    </li>
-    <li>
-      <h3>Optional: your setup in its own repo</h3>
-      <p>Zones, sites, <code>server/</code> and <code>.env</code> in a repo of your own, with sitekeeper as a submodule; <code>examples/config-repo</code> has the files to start from.</p>
-    </li>
-    <li>
-      <h3>Optional: bootstrap approved on your phone</h3>
-      <p>Set <code>duo_user</code> in <code>server.yaml</code> and give the agent's machine a bootstrap key. The agent can then start the bootstrap, and it runs once you approve it in Duo Mobile.</p>
+      <h3>Go live</h3>
+      <p>Set the three nameservers it shows where you bought the domain. When the change has come through, run <code>bin/hostctl setup</code> once more: it gets the certificate and puts the site on its address.</p>
     </li>
   </ol>
+  <p>The <a href="https://github.com/thomassidor/sitekeeper#set-one-up">README</a> says what you see at each step, what to do when something goes wrong, and how to update, back up and restore. Is the domain in use already? Read its part about that before you switch nameservers.</p>
 </section>
 
 <section class="wrap" id="related">
