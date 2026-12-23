@@ -511,7 +511,8 @@ test('a backup that is told to stop leaves no copy behind', { skip: why }, async
     fs.writeFileSync(path.join(s.bin, 'sqlite3'), `#!/bin/bash\n${real} "$@"; r=$?; sleep 0.5; exit $r\n`, { mode: 0o755 });
     for (const signal of ['SIGTERM', 'SIGHUP']) {
       const backup = s.start(['backup', 'demo']);
-      await until(() => copies(s).length === 1, 'the backup has begun');
+      // Once the database is being copied, the helper has set up the cleanup (it makes the folder just before).
+      await until(() => copies(s).some((c) => fs.readdirSync(path.join(s.data, c)).length), 'the backup has begun');
       backup.kill(signal);
       await backup.ended;
       assert.deepStrictEqual(copies(s), [], signal);

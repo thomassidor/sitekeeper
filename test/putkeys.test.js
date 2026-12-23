@@ -7,11 +7,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { src, bootstrapFunction } = require('./bootstrapfunction');
 
 const usable = process.platform === 'linux' && process.getuid() === 0 && spawnSync('runuser', ['-u', 'nobody', '--', 'true']).status === 0;
 const opts = { skip: !usable && 'needs root and runuser' };
-const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
-const fn = src.slice(src.indexOf('put_keys() {'), src.indexOf('\n}\n', src.indexOf('put_keys() {')) + 3);
+const fn = bootstrapFunction('put_keys');
 const uid = () => Number(spawnSync('id', ['-u', 'nobody'], { encoding: 'utf8' }).stdout);
 
 function setup() {
@@ -25,7 +25,6 @@ function setup() {
 }
 
 test('put_keys writes the keys, the user\'s own and private, and replaces them the next time', opts, () => {
-  assert.ok(fn.startsWith('put_keys() {') && fn.endsWith('}\n'), 'the function is in bootstrap.sh');
   const { home, run } = setup();
   for (const keys of ['key one\nkey two\n', 'key three\n', '']) {
     const r = run(keys);

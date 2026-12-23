@@ -8,10 +8,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { src, bootstrapFunction } = require('./bootstrapfunction');
 
 const opts = { skip: process.platform === 'win32' && 'needs bash' };
-const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
-const fn = src.slice(src.indexOf('put_sshd() {'), src.indexOf('\n}\n', src.indexOf('put_sshd() {')) + 3);
+const fn = bootstrapFunction('put_sshd');
 
 function setup(old) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-sshd-'));
@@ -27,7 +27,6 @@ function setup(old) {
 }
 
 test('a config sshd takes is put in place, the first time and later', opts, () => {
-  assert.ok(fn.startsWith('put_sshd() {') && fn.endsWith('}\n'), 'the function is in bootstrap.sh');
   const s = setup();
   try {
     for (const text of ['one', 'two', 'two']) {

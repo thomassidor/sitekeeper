@@ -6,13 +6,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { bootstrapFunction } = require('./bootstrapfunction');
 
 const usable = process.platform === 'linux' && process.getuid() === 0;
-const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'bootstrap.sh'), 'utf8');
-const fn = src.slice(src.indexOf('own_folders() {'), src.indexOf('\n}\n', src.indexOf('own_folders() {')) + 3);
+const fn = bootstrapFunction('own_folders');
 
 test('own_folders takes every folder, no file, and nothing a link points to', { skip: !usable && 'needs root' }, () => {
-  assert.ok(fn.startsWith('own_folders() {') && fn.endsWith('}\n'), 'the function is in bootstrap.sh');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-own-'));
   try {
     const sites = path.join(d, 'sites');
