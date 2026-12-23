@@ -250,7 +250,7 @@ Node.js 20 or later, one dependency (`yaml`), no build step, plus `ssh` and `tar
 |---|---|
 | `hostctl setup [--check]` | From nothing to a first site that is live, step by step. Goes on where it was when run again; `--check` only says what is done and what comes next. |
 | `hostctl check` | Check the whole configuration locally: server, zones, sites and apps, and whether any of them clash (a port, a uid, a site name, a CNAME). |
-| `hostctl health [--quiet]` | Is everything all right? Read-only, and quiet unless something isn't. |
+| `hostctl health [--quiet]` | Is everything all right? Changes nothing. `--quiet` prints only what isn't. |
 | `hostctl doctor` | Check the API tokens in `.env`: does each work, and can it write? |
 | **DNS** | |
 | `hostctl dns add\|pull <domain>` | Write a zone file: for a domain from outside, or for a zone that is at Hetzner already. |
