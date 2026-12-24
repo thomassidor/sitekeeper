@@ -62,6 +62,14 @@ test('redirect site: one block for the domain and its aliases, path kept', () =>
   assert.throws(() => validate({ ...doc, cache: [] }, 'example.dk'), /has no cache/);
 });
 
+test('redirect site with headers: on the https answers, not on plain HTTP', () => {
+  const doc = { domain: 'example.dk', type: 'redirect', to: 'https://example.com', aliases: ['www.example.dk'], live: true, log: false, headers: { 'Strict-Transport-Security': 'max-age=31536000' } };
+  assert.strictEqual(caddyConfig(validate(doc, 'example.dk')).split('\n').slice(1).join('\n'),
+    'example.dk, www.example.dk {\n\theader {\n\t\tStrict-Transport-Security "max-age=31536000"\n\t\t-Server\n\t}\n\tredir https://example.com{uri} permanent\n}\n\n' +
+    'http://example.dk, http://www.example.dk {\n\theader -Server\n\tredir https://example.com{uri} permanent\n}\n');
+  assert.throws(() => validate({ ...doc, headers: { 'X-A': 'a"b' } }, 'example.dk'), /header X-A is not allowed/);
+});
+
 test('moved paths: a 301 to the same path on another domain, before file_server', () => {
   const doc = { ...base, live: true, redirects: [{ paths: ['/old', '/old/*'], to: 'https://art.example.com' }] };
   const c = caddyConfig(validate(doc, 'example.com'));

@@ -243,9 +243,11 @@ case "${1:-}" in
     { printf '%s\n' "$facts"; cat "$PREV" 2>/dev/null || true; } | json > "$tmp"
     printf '%s\n' "$facts" | awk -F '\t' '$1 ~ /^(now|cpustat|net|diskio)$/ {print "prev_" $0}' > "$PREV.new" && mv "$PREV.new" "$PREV"
     chmod 644 "$tmp"
-    mv "$tmp" "$DIR/$t.json"
+    # Any user can read a command's arguments, so the token is in none: perl gets the name on stdin (mv
+    # takes it only as an argument), and printf and [ are bash itself.
+    printf '%s' "$DIR/$t.json" | perl -e 'rename $ARGV[0], <STDIN> or die "$!\n"' "$tmp"
     trap - EXIT
     # Only the current token's file: an old one stops working when the token changes.
-    find "$DIR" -maxdepth 1 -type f -name '*.json' ! -name "$t.json" -delete ;;
+    for f in "$DIR"/*.json; do [ "$f" = "$DIR/$t.json" ] || rm -f "$f"; done ;;
   *) die "usage: sitekeeper-status write | json < facts | path" ;;
 esac

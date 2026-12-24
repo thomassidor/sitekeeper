@@ -81,6 +81,9 @@ test('a missing or differing zone, and settings that differ at Hetzner', () => {
   assert.strictEqual(h.zone('a.com', {}, []).level, 'ok');
   assert.deepStrictEqual(levels(h.hetznerServer({ name: 's', status: 'running' }, [])), ['ok', 'ok']);
   assert.deepStrictEqual(levels(h.hetznerServer({ name: 's', status: 'off' }, [{ op: 'enable_backup' }])), ['fail', 'warn']);
+  const other = h.hetznerServer({ name: 's', status: 'running' }, [{ op: 'other_firewall', firewall: { name: 'old-one' } }]);
+  assert.deepStrictEqual(levels(other), ['ok', 'ok', 'warn']);
+  assert.match(other[2].text, /old-one/);
 });
 
 test('the newest finished backup of this server counts', () => {
