@@ -30,6 +30,8 @@ test('every site hostctl knows passes, live and in preview', { skip: !hasBash &&
   for (const live of [true, false]) assert.strictEqual(check('example.com', caddyConfig({ ...notFound, live })).status, 0);
   const moved = validate({ domain: 'example.com', type: 'static', live: true, redirects: [{ paths: ['/a', '/a/*'], to: 'https://art.example.com' }] }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(moved)).status, 0);
+  const redirect = validate({ domain: 'example.com', type: 'redirect', to: 'https://example.org', aliases: ['www.example.com'], redirects: [{ paths: ['/a'], to: 'https://art.example.com' }], headers: { 'X-A': 'b' } }, 'example.com');
+  for (const live of [true, false]) assert.strictEqual(check('example.com', caddyConfig({ ...redirect, live })).status, 0);
   const tracked = validate({ domain: 'example.com', type: 'static', live: true, analytics: true }, 'example.com');
   assert.strictEqual(check('example.com', caddyConfig(tracked)).status, 0);
   assert.strictEqual(check('example.com', caddyConfig({ ...tracked, spa: true })).status, 0);

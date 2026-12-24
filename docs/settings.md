@@ -26,7 +26,7 @@ Run `bin/hostctl check` after any change: it reads all of it, locally, and names
 | `app_registry` | Where the images of your apps may come from, such as `ghcr.io/you`. No apps without it. | bootstrap |
 | `backups` | Hetzner's daily images of the server: 7 kept, for 20% on top of its price. Turning it off deletes the images there are. | `server apply` |
 | `protection` | Hetzner refuses to delete or rebuild the server while this is `true`. | `server apply` |
-| `firewall` | Hetzner's Cloud Firewall: its name, and the ports that are open. | `server apply` |
+| `firewall` | Hetzner's Cloud Firewall: its name, and the ports that are open. If another one is attached to the server too, `server plan` and `health` name it, since what each lets in adds up; you detach it in the Hetzner Console. | `server apply` |
 | `duo_user` | Optional: [lets an agent start the bootstrap](setup-by-hand.md#let-an-agent-start-the-bootstrap) once this Duo user approves it. | bootstrap |
 
 A bootstrap run is `bin/hostctl server bootstrap --run`, in a terminal. It's safe to repeat.
@@ -92,7 +92,7 @@ They are mail records, so `dns apply` needs `--mail`. Never put them on a domain
 | `domain` | The site's name, the same as its folder's. |
 | `live` | `false`: a preview, only on the server itself (`site check` looks at it). `true`: on its real address, with a certificate. `site live` changes it once the DNS is right. |
 | `aliases` | Other names, such as `[www.example.com]`, that send visitors to the site with a 301. Each needs DNS too. Not for `status`. |
-| `headers` | Response headers, `Name: value`. Not for `redirect`. The values can't have `"`, `\`, `` ` ``, `{` or `}` in them. |
+| `headers` | Response headers, `Name: value`. On a `redirect` they go with its https answers, for one such as `Strict-Transport-Security`. The values can't have `"`, `\`, `` ` ``, `{` or `}` in them. |
 | `log` | `false`: no access log, for a site with secrets in its addresses. Otherwise requests to a live site are logged on the server and kept for 14 days. A `status` site is never logged. |
 
 **For a static site**
@@ -135,6 +135,8 @@ type: redirect
 to: https://example.com        # every path goes to the same path there
 aliases: [www.example.net]
 live: true
+headers:                       # if you want any
+  Strict-Transport-Security: "max-age=31536000"
 ```
 
 ## server/apps/\<app\>/
