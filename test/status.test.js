@@ -96,6 +96,33 @@ test('write and path need root; nothing else is a command', { skip: (skip || pro
   }
 });
 
+test('write puts the file in place without the token in any command\'s arguments', { skip }, () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-status-'));
+  try {
+    for (const f of ['bin', 'status', 'apps']) fs.mkdirSync(path.join(d, f));
+    const token = 'ab'.repeat(24);
+    fs.writeFileSync(path.join(d, 'token'), token);
+    fs.writeFileSync(path.join(d, 'facts'), `#!/bin/bash\ncat <<'EOF'\n${facts()}EOF\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(d, 'status', 'old.json'), '{}');
+    // Only these commands exist for it, and each notes its arguments before it runs.
+    for (const c of ['awk', 'basename', 'cat', 'chmod', 'date', 'find', 'head', 'hostname', 'mktemp', 'mv', 'perl', 'rm', 'tr']) {
+      fs.writeFileSync(path.join(d, 'bin', c), `#!/bin/bash\nprintf '%s\\n' "${c} $*" >> '${d}/log'\nPATH=/usr/bin:/bin exec ${c} "$@"\n`, { mode: 0o755 });
+    }
+    fs.writeFileSync(path.join(d, 'bin', 'id'), '#!/bin/bash\necho 0\n', { mode: 0o755 });
+    const at = { DIR: 'status', TOKEN_FILE: 'token', APPS: 'apps', FACTS: 'facts', PREV: 'prev' };
+    const script = fs.readFileSync(STATUS, 'utf8').replace(/^(DIR|TOKEN_FILE|APPS|FACTS|PREV)=.*$/gm, (_, k) => `${k}='${d}/${at[k]}'`);
+    fs.writeFileSync(path.join(d, 'script'), script);
+    const bash = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
+    const r = spawnSync(bash, [path.join(d, 'script'), 'write'], { encoding: 'utf8', env: { PATH: path.join(d, 'bin') } });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.deepStrictEqual(fs.readdirSync(path.join(d, 'status')), [`${token}.json`]);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(d, 'status', `${token}.json`), 'utf8')).level, 'ok');
+    const log = fs.readFileSync(path.join(d, 'log'), 'utf8');
+    assert.match(log, /^perl /m);
+    assert.ok(!log.includes(token), log);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test('health expects a status site to refuse / (403: its folder can\'t be listed)', () => {
   const site = { domain: 'status.example.com', type: 'status', aliases: [] };
   const [name] = h.siteNames(site);

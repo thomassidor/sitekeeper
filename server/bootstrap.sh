@@ -514,7 +514,8 @@ EOF
 systemctl daemon-reload
 systemctl enable --now sitekeeper-status.timer >/dev/null
 systemctl start sitekeeper-status.service || die "sitekeeper-status write failed (journalctl -u sitekeeper-status)"
-echo "written: $(stat -c %s "/srv/status/$(cat /etc/sitekeeper/status.token).json") bytes"
+# (The name as a redirection, not an argument: other users can read those.)
+echo "written: $(wc -c < "/srv/status/$(cat /etc/sitekeeper/status.token).json") bytes"
 
 log "Caddy: one file per site, admin API on a socket only Caddy can use, a tighter service"
 # Larger UDP buffers for HTTP/3, so Caddy doesn't need CAP_NET_ADMIN to raise them itself.
