@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const { changesFor, loadServer } = require('../lib/commands/server');
+const { byHand, changesFor, current, describe, loadServer } = require('../lib/commands/server');
 const { bootstrapFunction } = require('./bootstrapfunction');
 
 const ANY = ['0.0.0.0/0', '::/0'];
@@ -26,6 +26,27 @@ test('changed rules and a detached firewall are planned', () => {
   const firewall = { rules: [rule('tcp', '22')], applied_to: [] };
   const ops = changesFor(want, { server: { backup_window: '22-02' }, firewall }).map((c) => c.op);
   assert.deepStrictEqual(ops, ['set_rules', 'apply_firewall']);
+});
+
+test('any other firewall on the server is named, and is not a change for apply', async (t) => {
+  const own = { id: 7, name: 'fw', rules: want.firewall.rules, applied_to: [{ type: 'server', server: { id: 1 } }] };
+  const other = { id: 8, name: 'old-one', rules: [rule('tcp', '8080')], applied_to: [{ type: 'label_selector', label_selector: { selector: 'a=b' } }] };
+  const api = {
+    '/servers/1': { server: { id: 1, backup_window: '22-02', public_net: { ipv4: { ip: '192.0.2.1' }, firewalls: [{ id: 7, status: 'applied' }, { id: 8, status: 'applied' }] } } },
+    '/firewalls?name=fw': { firewalls: [own] },
+    '/firewalls/8': { firewall: other },
+  };
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const found = api[url.replace('https://api.hetzner.cloud/v1', '')];
+    return new Response(JSON.stringify(found || { error: { message: url } }), { status: found ? 200 : 404 });
+  });
+  process.env.HETZNER_TOKEN_MADEUP = 'x';
+  t.after(() => { delete process.env.HETZNER_TOKEN_MADEUP; });
+  const mine = { ...want, project: 'madeup', ipv4: '192.0.2.1' };
+  const changes = changesFor(mine, await current(mine));
+  assert.deepStrictEqual(changes, [{ op: 'other_firewall', firewall: other }]);
+  assert.strictEqual(byHand(changes[0]), true);
+  assert.match(describe(changes[0], mine), /"old-one" \(tcp 8080 in\)/);
 });
 
 test('protection is planned unless delete and rebuild both match, and left alone when not set', () => {
