@@ -54,14 +54,14 @@ test('a refused, non-authoritative answer is reported as such', () => {
 });
 
 test('whois parses .dk and .com records', () => {
-  const dk = whois.parse('Domain: x.dk\nRegistered:           2026-05-05\nExpires:              2027-05-04\nRegistrar:            nordicway ApS\nDNSSEC:               Unsigned delegation\nStatus:               Active\nNameservers\nHostname:             ns1.nordicway.dk\nHostname:             ns2.nordicway.dk\n');
-  assert.strictEqual(dk.registrar, 'nordicway ApS');
-  assert.strictEqual(dk.expires, '2027-05-04');
-  assert.deepStrictEqual(dk.nameservers, ['ns1.nordicway.dk', 'ns2.nordicway.dk']);
-  const com = whois.parse('   Registrar: 1API GmbH\n   Registry Expiry Date: 2028-03-09T07:40:59Z\n   Domain Status: clientTransferProhibited https://icann.org\n   Name Server: NS3.NORDICWAY.DK\n   DNSSEC: unsigned\n');
-  assert.strictEqual(com.registrar, '1API GmbH');
+  const dk = whois.parse('Domain: x.dk\nRegistered:           2020-01-01\nExpires:              2030-01-01\nRegistrar:            Example Registrar ApS\nDNSSEC:               Unsigned delegation\nStatus:               Active\nNameservers\nHostname:             ns1.example.net\nHostname:             ns2.example.net\n');
+  assert.strictEqual(dk.registrar, 'Example Registrar ApS');
+  assert.strictEqual(dk.expires, '2030-01-01');
+  assert.deepStrictEqual(dk.nameservers, ['ns1.example.net', 'ns2.example.net']);
+  const com = whois.parse('   Registrar: Example Registrar GmbH\n   Registry Expiry Date: 2031-02-03T04:05:06Z\n   Domain Status: clientTransferProhibited https://icann.org\n   Name Server: NS3.EXAMPLE.NET\n   DNSSEC: unsigned\n');
+  assert.strictEqual(com.registrar, 'Example Registrar GmbH');
   assert.deepStrictEqual(com.status, ['clientTransferProhibited']);
-  assert.deepStrictEqual(com.nameservers, ['ns3.nordicway.dk']);
+  assert.deepStrictEqual(com.nameservers, ['ns3.example.net']);
 });
 
 test('SRV targets are read as names', () => {
