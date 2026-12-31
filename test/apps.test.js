@@ -3,7 +3,10 @@
 process.env.SITEKEEPER_ROOT = require('node:path').join(__dirname, '..', 'examples');
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadApp, checkCompose, listApps } = require('../lib/apps');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { loadApp, checkCompose, listApps, appRegistries } = require('../lib/apps');
 
 const app = { name: 'demo', port: 4390, uid: 10390 };
 const good = () => ({
@@ -35,6 +38,22 @@ test('every app in the repo has the allowed shape', () => {
 test('app secret refuses a name app.yaml does not list, before it asks for the value or the server', async () => {
   assert.deepStrictEqual(loadApp('tallykeeper').secrets, ['TK_ADMIN_PASSWORD_HASH']);
   await assert.rejects(require('../lib/commands/app')(['secret', 'tallykeeper', 'NODE_OPTIONS'], {}), /NODE_OPTIONS is not a secret tallykeeper allows: .*run bootstrap/);
+});
+
+test('app_registry: one, or a list on one line', () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sk-registry-')), 'server.yaml');
+  const read = (line) => { fs.writeFileSync(f, `name: x\n${line}\nbackups: true\n`); return appRegistries(f); };
+  assert.deepStrictEqual(read('app_registry: ghcr.io/you   # mine'), ['ghcr.io/you']);
+  assert.deepStrictEqual(read('app_registry: [ghcr.io/you, registry.example.com/a/b]   # two'), ['ghcr.io/you', 'registry.example.com/a/b']);
+  for (const odd of ['', '# app_registry: ghcr.io/you', 'app_registry:', 'app_registry: []', 'app_registry: ghcr.io', 'app_registry: [ghcr.io/you, docker.io]', 'app_registry: ghcr.io/you, ghcr.io/other', 'app_registry: [ghcr.io/you']) assert.deepStrictEqual(read(odd), [], odd);
+});
+
+test('an image may come from any registry in the list, and from no other', () => {
+  const from = (image, registries) => { const d = good(); d.services.demo.image = image; return () => checkCompose(d, app, registries); };
+  const two = ['ghcr.io/you', 'ghcr.io/you/more'];
+  for (const image of ['ghcr.io/you/demo:${TAG}', 'ghcr.io/you/more/demo:${TAG:?x}']) assert.strictEqual(from(image, two)(), true);
+  for (const image of ['ghcr.io/other/demo:${TAG}', 'ghcr.io/youdemo:${TAG}', 'ghcrxio/you/demo:${TAG}', 'x/ghcr.io/you/demo:${TAG}', 'ghcr.io/you/demo:1', 'ghcr.io/you/demo:${TAG}x']) assert.throws(from(image, two), /image must be ghcr\.io\/you or/, image);
+  assert.throws(from('ghcr.io/you/demo:${TAG}', []), /set app_registry/);
 });
 
 test('command: a list of plain words, run instead of the image\'s own', () => {

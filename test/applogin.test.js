@@ -60,7 +60,8 @@ test('a token the registry refuses is an error that does not show it', { skip: !
 });
 
 test('hostctl logs in to app_registry\'s host', () => {
-  assert.strictEqual(apps.registryHost(), 'ghcr.io');
+  assert.deepStrictEqual(apps.registryHosts(), ['ghcr.io']);
+  assert.deepStrictEqual(apps.registryHosts(['ghcr.io/you', 'ghcr.io/other', 'registry.example.com/you']), ['ghcr.io', 'registry.example.com']);
   assert.ok(apps.REGISTRY_USER.test('some-one'));
   assert.ok(!apps.REGISTRY_USER.test('-x'));
   assert.ok(!apps.REGISTRY_USER.test('a b'));
