@@ -63,11 +63,11 @@ An app is one container on your server: an image from a registry of yours, with 
 
 **To add one**
 
-1. Set `app_registry` in `server/server.yaml` to where your images are, such as `ghcr.io/you`.
+1. Set `app_registry` in `server/server.yaml` to where your images are, such as `ghcr.io/you`. If you also run someone else's, such as tallykeeper, give a list: `[ghcr.io/you, ghcr.io/thomassidor]`.
 2. Copy `sitekeeper/examples/server/apps/tallykeeper` to `server/apps/<app>/`, and change both files to your app. [The settings](settings.md#serverappsapp) says what each line is. Then `bin/hostctl check`.
 3. Run the bootstrap, which puts the two files on the server: `bin/hostctl server bootstrap --run`.
 4. If it has secrets, set each one: `bin/hostctl app secret <app> <KEY>`, and paste the value. It goes to the server only.
-5. If the image is private, log the server in to the registry once: `bin/hostctl app login <user>`, and paste a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`). It's kept in root's Docker config there (mode 600), and only pulls use it.
+5. If the image is private, log the server in to the registry once: `bin/hostctl app login <user>`, and paste a token that can only read packages (at GitHub: a classic personal access token with just `read:packages`). It's kept in root's Docker config there (mode 600), and only pulls use it. If `app_registry` has registries at several hosts, add `--registry <host>`.
 6. `bin/hostctl app deploy <app> --tag <tag>` starts it and waits until it's healthy.
 7. Give it an address: a CNAME or A record in `dns/`, and `sites/<domain>/site.yaml` with
    ```yaml
@@ -98,7 +98,7 @@ Don't do it in two steps. `app restore` without `--tag` starts the version that 
 
 The apps' nightly backups are on the server, and Hetzner's images are in the same project. A copy somewhere else survives losing either. `nas/fetch-backups.sh` runs on a machine of yours, such as a Synology NAS, and fetches the newest backup of each app every night. The server never gets a way in there: your machine logs in at the server, with a key that can fetch backups and do nothing else. So whoever gets into the server can't touch the copies.
 
-It checks each copy against the server's sum, and keeps the newest 14 and the first of each month for 12 months. The copies aren't encrypted, so keep them on an encrypted disk, in a folder only you can open.
+It checks each copy against the server's sum, and keeps the newest 14 and the first of each month for 12 months, or as many as you say. The copies aren't encrypted, so keep them on an encrypted disk, in a folder only you can open.
 
 **To set it up**
 
@@ -109,6 +109,7 @@ It checks each copy against the server's sum, and keeps the newest 14 and the fi
    ssh <you>@<nas> "cat > fetch-backups.sh" < sitekeeper/nas/fetch-backups.sh
    ssh -t <you>@<nas> sudo sh fetch-backups.sh setup /volume1/<folder> <address> ssh-ed25519 <host key>
    ```
+   To keep more or fewer copies, add the number of days and of months at the end, such as `30 6`. Running setup again without them leaves that as it was. With smaller numbers, the next fetch deletes the copies that are too many.
 4. Put the public key it prints in `server/authorized_keys.offsite`, and run the bootstrap.
 5. Make a daily task that runs the command it prints, as root, some hours after 02:00 in the server's time zone (when the backups are made). In DSM: Control Panel > Task Scheduler > Create > Scheduled Task > User-defined script. Run it once now, and look for a folder with today's date for each app.
 
@@ -144,7 +145,7 @@ A NAS at home usually gets its certificate over port 80, which then has to be op
 
 To change the names, run the script again. For a new service, make a reverse proxy entry in DSM (Control Panel > Login Portal > Advanced), give it this certificate, and add its name to your router's own DNS. It needs no public record.
 
-If a name in one of your zones is a CNAME to the NAS's `synology.me` name, `bin/hostctl health` checks its certificate too (from a computer at home), and that ports 80, 443 and 5001 there don't answer the internet.
+If a name in one of your zones is a CNAME to the NAS's `synology.me` name, `bin/hostctl health` checks its certificate too (from a computer at home), and that ports 80, 443 and 5001 there don't answer the internet. If one of them is open on purpose, say which ports should be closed with `nas_closed_ports` in [`server.yaml`](settings.md#serverserveryaml).
 
 ## In sitekeeper's own folder
 
@@ -168,6 +169,7 @@ sequenceDiagram
 
 Denied, unanswered, or Duo unreachable: nothing runs. To set it up:
 
+- The server has to be an x86 one: Duo has no packages for Hetzner's Arm servers (CAX).
 - In Duo's Admin Panel, add a user enrolled in Duo Mobile and a "UNIX Application". Give the user access to that application: without it Duo refuses each run and sends no push.
 - Set `duo_user:` in `server/server.yaml` to that user's name.
 - On the agent's machine, make a key (`ssh-keygen -t ed25519 -N '' -f ~/.ssh/sitekeeper_bootstrap`) and put its public half in `server/authorized_keys.bootstrap`.
