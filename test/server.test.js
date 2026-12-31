@@ -12,6 +12,19 @@ const ANY = ['0.0.0.0/0', '::/0'];
 const rule = (protocol, port) => ({ direction: 'in', protocol, ...(port ? { port } : {}), source_ips: ANY, description: null });
 const want = { id: 1, backups: true, firewall: { name: 'fw', rules: [rule('tcp', '22'), rule('icmp')] } };
 
+test('nas_closed_ports is a list of ports', () => {
+  const read = (line) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-ports-'));
+    fs.mkdirSync(path.join(root, 'server'));
+    fs.writeFileSync(path.join(root, 'server', 'server.yaml'), `name: x\nid: 1\nproject: sites\nipv4: 192.0.2.1\n${line}\n`);
+    const r = spawnSync(process.execPath, ['-e', "console.log(JSON.stringify(require('./lib/commands/server').loadServer().nas_closed_ports))"], { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, SITEKEEPER_ROOT: root } });
+    return r.status === 0 ? r.stdout.trim() : r.stderr;
+  };
+  assert.strictEqual(read('nas_closed_ports: [80, 5001]'), '[80,5001]');
+  assert.strictEqual(read('nas_closed_ports: []'), '[]');
+  for (const odd of ['80', '[http]', '[0]', '["80; reboot"]']) assert.match(read(`nas_closed_ports: ${odd}`), /must be a list of ports/, odd);
+});
+
 test('missing backups and firewall are planned', () => {
   const ops = changesFor(want, { server: { backup_window: null }, firewall: null }).map((c) => c.op);
   assert.deepStrictEqual(ops, ['enable_backup', 'create_firewall']);
