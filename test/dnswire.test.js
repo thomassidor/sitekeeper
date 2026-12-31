@@ -53,6 +53,27 @@ test('a refused, non-authoritative answer is reported as such', () => {
   assert.strictEqual(res.authoritative, false);
 });
 
+test('whois reads the words and days of other registries', () => {
+  const read = (raw) => { const w = whois.parse(raw); return [w.expires, w.nameservers, w.dnssec]; };
+  assert.deepStrictEqual(read('status:        ACTIVE\nExpiry Date:   2029-07-18T08:26:59Z\nnserver:       ns1.example.net\nnserver:       ns2.example.net\n'), ['2029-07-18T08:26:59Z', ['ns1.example.net', 'ns2.example.net'], null]); // .fr
+  assert.deepStrictEqual(read('expires............: 5.8.2029 15:02:40\nnserver............: ns1.example.net [192.0.2.1] [OK]\ndnssec.............: unsigned\n'), ['2029-08-05', ['ns1.example.net'], 'unsigned']); // .fi
+  assert.deepStrictEqual(read('nameservers:      ns1.example.net.\nrenewal date:     2027.03.10 13:00:00\ndnssec:           Unsigned\n'), ['2027-03-10', [], 'Unsigned']); // .pl
+  assert.deepStrictEqual(read('Expire Date:        2026-12-31\n  DNSSEC:           no\nNameservers\n  ns1.example.net\n'), ['2026-12-31', [], 'no']); // .it
+  assert.deepStrictEqual(read('expire:       15.03.2027\nnserver:      ns1.example.net (192.0.2.1)\n'), ['2027-03-15', ['ns1.example.net'], null]); // .cz
+  assert.deepStrictEqual(read('renewal date:     not defined\ndnssec:           Unsigned\n'), [null, [], 'Unsigned']);
+  assert.deepStrictEqual(read('Domain: example.de\nStatus: connect\n'), [null, [], null]); // .de
+});
+
+test('a registry without a whois server is asked over RDAP', () => {
+  const w = whois.parseRdap({
+    status: ['active', 'client transfer prohibited'], secureDNS: { delegationSigned: false },
+    events: [{ eventAction: 'registration', eventDate: '2020-01-01T00:00:00Z' }, { eventAction: 'expiration', eventDate: '2030-01-01T00:00:00Z' }],
+    nameservers: [{ ldhName: 'NS1.example.net.' }], entities: [{ roles: ['registrar'], vcardArray: ['vcard', [['version', {}, 'text', '4.0'], ['fn', {}, 'text', 'Example Registrar']]] }],
+  });
+  assert.deepStrictEqual(w, { registrar: 'Example Registrar', expires: '2030-01-01T00:00:00Z', created: '2020-01-01T00:00:00Z', dnssec: 'unsigned', status: ['active', 'clienttransferprohibited'], nameservers: ['ns1.example.net'] });
+  assert.deepStrictEqual(whois.parseRdap({}), { registrar: null, expires: null, created: null, dnssec: null, status: [], nameservers: [] });
+});
+
 test('whois parses .dk and .com records', () => {
   const dk = whois.parse('Domain: x.dk\nRegistered:           2020-01-01\nExpires:              2030-01-01\nRegistrar:            Example Registrar ApS\nDNSSEC:               Unsigned delegation\nStatus:               Active\nNameservers\nHostname:             ns1.example.net\nHostname:             ns2.example.net\n');
   assert.strictEqual(dk.registrar, 'Example Registrar ApS');

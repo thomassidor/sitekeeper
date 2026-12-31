@@ -38,9 +38,7 @@
     ],
     "deny": [
       "Read(./.env)",
-      "Read(~/.ssh/sitekeeper_admin)",
-      "Read(~/.ssh/sitekeeper_deploy)",
-      "Read(~/.ssh/sitekeeper_bootstrap)",
+      "Read(~/.ssh/sitekeeper_*)",
       "Bash(bin/hostctl server bootstrap --first:*)",
       "Bash(bin/hostctl server bootstrap --run:*)",
       "Bash(bin/hostctl server trust:*)",

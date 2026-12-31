@@ -68,6 +68,8 @@ test('a domain: expiry, nameservers, DNSSEC, status and transfer lock', () => {
   assert.deepStrictEqual(check({ expires: inDays(5) }), ['fail']);
   assert.deepStrictEqual(check({ expires: inDays(-5) }), ['fail']);
   assert.deepStrictEqual(check({ expires: null }), ['warn']);
+  assert.deepStrictEqual(check({ expires: null }, 'a.de'), ['ok']); // DENIC tells nobody
+  assert.deepStrictEqual(check({ expires: inDays(5) }, 'a.de'), ['fail']);
   assert.deepStrictEqual(check({ nameservers: ['ns1.elsewhere.example'] }), ['ok', 'fail']);
   assert.deepStrictEqual(check({ nameservers: [] }), ['ok', 'warn']);
   assert.deepStrictEqual(check({ dnssec: 'signedDelegation' }), ['ok', 'fail']);
@@ -93,6 +95,7 @@ test('the newest finished backup of this server counts', () => {
   assert.strictEqual(level(image(-2)), 'warn');
   assert.strictEqual(level(image(-5)), 'fail');
   assert.strictEqual(level(), 'fail');
+  assert.deepStrictEqual(h.backups([], 1, now, false), { level: 'ok', area: 'server', text: 'no Hetzner backups, as in server.yaml' });
   assert.strictEqual(level(image(-0.5, { status: 'creating' })), 'fail');
   assert.strictEqual(level(image(-0.5, { created_from: { id: 2 } })), 'fail');
 });
@@ -164,6 +167,10 @@ test('ports at home: closed is fine, open or unknown isn\'t', () => {
   assert.strictEqual(h.homePorts(`ip 192.0.2.1\n${closed}\n`).level, 'ok');
   assert.strictEqual(h.homePorts(`ip 192.0.2.1\n${closed.replace('closed 80', 'open 80')}\n`).level, 'warn');
   assert.strictEqual(h.homePorts('ip \n').level, 'warn');
+  // Other ports than those, from server.yaml: only they are tried and judged.
+  assert.match(h.homeScript('nas.example', [80, 5001]), /^for port in 80 5001; do$/m);
+  assert.strictEqual(h.homePorts('ip 192.0.2.1\nclosed 80\nclosed 5001\n', [80, 5001]).level, 'ok');
+  assert.match(h.homePorts('ip 192.0.2.1\nopen 80\nclosed 5001\n', [80, 5001]).text, /on port 80, .*nas_closed_ports/);
 });
 
 test('the server script counts a current that leaves its releases, and nothing else', { skip: process.platform === 'win32' && 'needs bash' }, () => {

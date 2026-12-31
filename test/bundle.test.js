@@ -21,7 +21,7 @@ test('server/ packs small enough for one ssh command, with scripts executable', 
   assert.strictEqual(files.find((f) => f.name === 'bootstrap.sh').mode, 0o755);
   assert.strictEqual(files.find((f) => f.name === 'sbin/sitekeeper-caddy').mode, 0o755);
   assert.strictEqual(files.find((f) => f.name === 'authorized_keys').mode, 0o644);
-  const cmd = bundle.remoteCommand(tar);
+  const cmd = bundle.remoteCommand(tar, 'win32');
   assert.ok(cmd.length < 32000, `command is ${cmd.length} characters`);
   assert.match(cmd, /^set -e; rm -rf sitekeeper-server; mkdir -m 700 sitekeeper-server; echo [A-Za-z0-9+/=]+ \| base64 -d \| tar -xzf - -C sitekeeper-server --no-same-owner; exec sudo bash sitekeeper-server\/bootstrap\.sh$/);
 });
@@ -33,7 +33,17 @@ test('files with CR line endings are refused', () => {
 });
 
 test('an oversized bundle is refused', () => {
-  assert.throws(() => bundle.remoteCommand(Buffer.alloc(bundle.MAX_B64)), /over the/);
+  for (const p of ['win32', 'linux', 'darwin']) assert.throws(() => bundle.remoteCommand(Buffer.alloc(bundle.maxB64(p)), p), /over the .*hostctl server bootstrap prints/, p);
+  // Only Windows' command line is that short.
+  const more = Buffer.alloc(bundle.maxB64('win32'));
+  assert.throws(() => bundle.remoteCommand(more, 'win32'), /on Windows/);
+  assert.ok(bundle.remoteCommand(more, 'linux'));
+});
+
+test('the longest command goes through as one argument', { skip: process.platform !== 'linux' && 'not Linux' }, () => {
+  const cmd = bundle.remoteCommand(Buffer.alloc(bundle.maxB64('linux') / 4 * 3, 1), 'linux').replace(/^.*?; echo (\S+) .*$/, 'echo $1 | wc -c');
+  const r = spawnSync('bash', ['-c', cmd.padEnd(bundle.maxB64('linux') + 1000)], { encoding: 'utf8' });
+  assert.strictEqual(r.stdout?.trim(), String(bundle.maxB64('linux') + 1), String(r.error || r.stderr));
 });
 
 test('the bundle unpacks to the same bytes and modes', { skip: !hasTar && 'no tar' }, () => {

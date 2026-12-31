@@ -23,11 +23,12 @@ Run `bin/hostctl check` after any change: it reads all of it, locally, and names
 | `type`, `location` | For you to read. hostctl never rescales or moves a server. | |
 | `timezone` | Such as `Europe/London`. Updates run at 03:30 in it, and a reboot they need at 04:30. `UTC` if not set. | bootstrap |
 | `admin_user` | Your own user on the server. `admin` if not set. hostctl looks for its key in `~/.ssh/sitekeeper_<admin_user>`. | bootstrap |
-| `app_registry` | Where the images of your apps may come from, such as `ghcr.io/you`. No apps without it. | bootstrap |
-| `backups` | Hetzner's daily images of the server: 7 kept, for 20% on top of its price. Turning it off deletes the images there are. | `server apply` |
+| `app_registry` | Where the images of your apps may come from, such as `ghcr.io/you`. For more than one place, a list on one line: `[ghcr.io/you, ghcr.io/thomassidor]` (the second is where tallykeeper's image is). No apps without it. | the next `check`, `app` command or bootstrap |
+| `backups` | Hetzner's daily images of the server: 7 kept, for 20% on top of its price. Turning it off deletes the images there are. With `false`, `health` doesn't look for any. | `server apply` |
 | `protection` | Hetzner refuses to delete or rebuild the server while this is `true`. | `server apply` |
 | `firewall` | Hetzner's Cloud Firewall: its name, and the ports that are open. If another one is attached to the server too, `server plan` and `health` name it, since what each lets in adds up; you detach it in the Hetzner Console. | `server apply` |
 | `duo_user` | Optional: [lets an agent start the bootstrap](setup-by-hand.md#let-an-agent-start-the-bootstrap) once this Duo user approves it. | bootstrap |
+| `nas_closed_ports` | Optional, with [a NAS at home](setup-by-hand.md#a-certificate-for-a-nas): the ports `health` expects to be closed there to the internet. `[80, 443, 5001]` if not set. Leave out one you opened on purpose; `[]` turns the check off. | the next `health` |
 
 A bootstrap run is `bin/hostctl server bootstrap --run`, in a terminal. It's safe to repeat.
 
@@ -92,7 +93,7 @@ They are mail records, so `dns apply` needs `--mail`. Never put them on a domain
 | `domain` | The site's name, the same as its folder's. |
 | `live` | `false`: a preview, only on the server itself (`site check` looks at it). `true`: on its real address, with a certificate. `site live` changes it once the DNS is right. |
 | `aliases` | Other names, such as `[www.example.com]`, that send visitors to the site with a 301. Each needs DNS too. Not for `status`. |
-| `headers` | Response headers, `Name: value`. On a `redirect` they go with its https answers, for one such as `Strict-Transport-Security`. The values can't have `"`, `\`, `` ` ``, `{` or `}` in them. |
+| `headers` | Response headers, `Name: value`. On a `redirect` they go with its https answers, for one such as `Strict-Transport-Security`. The values can't have `"`, `\`, `` ` ``, `{` or `}` in them. `Strict-Transport-Security` can't be undone by taking it out: browsers remember it for its `max-age`. Set it to `max-age=0` instead, and leave that until the old time has passed. |
 | `log` | `false`: no access log, for a site with secrets in its addresses. Otherwise requests to a live site are logged on the server and kept for 14 days. A `status` site is never logged. |
 
 **For a static site**
@@ -152,7 +153,7 @@ An app is one container, described by two files. [How to add one](setup-by-hand.
 | `uid` | 10000 to 65533, another for each app. The user the container runs as, who owns its data folder. |
 | `health` | The path `hostctl health` asks for, such as `/healthz`: it expects a 200 with something in it. `/` if not set. |
 | `sqlite` | The file name of its SQLite database in the data folder, ending in `.db`. It's backed up every night. |
-| `keep_backups` | How many of those backups to keep, 1 to 99. 14 if not set. |
+| `keep_backups` | How many of those backups to keep, 1 to 99. 14 if not set. Each is the whole database, and a new one is written before the oldest goes, so the disk needs room for one more than this. Keep fewer for a big one. |
 | `secrets` | The names `app secret` may set, such as `[API_KEY]`. None if not set. |
 | `backup_files` | What else in its data folder can't be made again, such as `[photos, keys.json]`: names of files and folders right in it. They are in the [copies outside the server](setup-by-hand.md#copies-outside-the-server), not in the nightly backups on it. |
 
@@ -160,7 +161,7 @@ An app is one container, described by two files. [How to add one](setup-by-hand.
 
 | Setting | What it has to be |
 |---|---|
-| `image` | `<app_registry>/<image>:${TAG}`. `app deploy` fills in the tag. |
+| `image` | `<app_registry>/<image>:${TAG}`, with `app_registry` or one from its list. `app deploy` fills in the tag. |
 | `restart` | `unless-stopped` or `always` |
 | `ports` | `["127.0.0.1:<port>:<port in the container>"]` |
 | `user` | `"<uid>:<uid>"` |
