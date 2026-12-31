@@ -53,7 +53,7 @@ function setup() {
     on: (day) => fs.writeFileSync(p('today'), day), flag: (f, text = '') => fs.writeFileSync(p(f), text), unflag: (f) => fs.rmSync(p(f)),
     fetch: (...a) => run('sh', [script, ...a]), ages: () => run('bash', [helper, 'backup-ages']).out,
     offsite: (cmd) => run('sh', ['-c', FORCED], { env: { SSH_ORIGINAL_COMMAND: cmd } }),
-    init: () => { const r = run('sh', [script, 'setup', p('copies'), '192.0.2.1', 'ssh-ed25519', HOST_KEY]); assert.strictEqual(r.status, 0, r.err); return r.out; },
+    init: (...keep) => { const r = run('sh', [script, 'setup', p('copies'), '192.0.2.1', 'ssh-ed25519', HOST_KEY, ...keep]); assert.strictEqual(r.status, 0, r.err); return r.out; },
     days: (name) => fs.readdirSync(p('copies', name)).sort(), done: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 const files = 'backup_files: [photos, keys.json, later]   # and these\n';
@@ -147,6 +147,21 @@ test('14 days and the first of 12 months are kept, and nothing goes when nothing
     const days = s.days('a');
     assert.deepStrictEqual(days.slice(-14), [...all.slice(-13), '2026-12-23']);
     assert.deepStrictEqual(days.slice(0, -14), ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => `2026-${m}-01`));
+  } finally { s.done(); }
+});
+
+test('setup can say how many days and months are kept', opts, () => {
+  const s = setup();
+  try {
+    s.app('a'); s.backup('a');
+    assert.match(s.init(), /newest 14 copies, and the first of each month for 12 months/);
+    assert.match(s.init('3', '2'), /newest 3 copies, and the first of each month for 2 months/);
+    assert.match(s.init(), /newest 3 copies/); // set up again without them: as it was
+    for (const odd of [['0', '2'], ['3'], ['3', '-1'], ['x', '2'], ['3', '2', '1']]) assert.notStrictEqual(s.fetch('setup', s.p('copies'), '192.0.2.1', 'ssh-ed25519', HOST_KEY, ...odd).status, 0, odd.join());
+    for (let d = Date.UTC(2026, 8, 1); d < Date.UTC(2026, 11, 23); d += 86400000) fs.mkdirSync(s.p('copies/a', new Date(d).toISOString().slice(0, 10)), { recursive: true });
+    s.on('2026-12-23');
+    assert.strictEqual(s.fetch().status, 0);
+    assert.deepStrictEqual(s.days('a'), ['2026-11-01', '2026-12-01', '2026-12-21', '2026-12-22', '2026-12-23']);
   } finally { s.done(); }
 });
 

@@ -12,14 +12,15 @@
 #   ssh -t <you>@<nas> sudo sh fetch-backups.sh setup <folder> <address> ssh-ed25519 <host key>
 # It makes the key, and prints its public half for server/authorized_keys.offsite (then: a bootstrap run) and
 # the command for a daily task. Run it again to change something or to put a newer version of this script in
-# place; the key stays.
+# place; the key stays, and so does how much is kept.
+# To keep more or fewer copies than 14 days and 12 months, add two numbers: ... <host key> <days> <months>
 #
 #   fetch-backups.sh          fetch what is new, check it, then delete what is too old. Exit 1 if any app failed
 #   fetch-backups.sh check    read every copy again and compare it with the sums taken when it was fetched
 #
 # What is kept: <folder>/<app>/<day>/, with the database, files.tar if the app has backup_files, and SHA256SUMS.
-# The newest KEEP_DAYS of them, and the first of each month for the newest KEEP_MONTHS months. Counted in copies,
-# not by the clock: when nothing new comes, nothing goes.
+# The newest KEEP_DAYS of them, and the first of each month for the newest KEEP_MONTHS months (setup's last two
+# numbers; these if it got none). Counted in copies, not by the clock: when nothing new comes, nothing goes.
 set -euf   # -f: no globbing
 
 KEEP_DAYS=14
@@ -34,25 +35,38 @@ matches() { printf '%s\n' "$1" | grep -Eqx -e "$2"; }
 
 [ "$(id -u)" = 0 ] || die "run it as root"
 umask 077
+USAGE="<folder> <server address> ssh-ed25519 <host key> [<days> <months>]"
 # In the folder, made by setup: without it the folder is not the one meant, or its volume isn't there yet.
 MARK=.sitekeeper-backups
 
+# What setup was told to keep, if it was.
+how_many() {
+  [ -f "$CONF_DIR/keep" ] || return 0
+  read -r KEEP_DAYS KEEP_MONTHS < "$CONF_DIR/keep"
+  matches "$KEEP_DAYS $KEEP_MONTHS" '[1-9][0-9]{0,3} (0|[1-9][0-9]{0,2})' || die "odd numbers in $CONF_DIR/keep; run setup again"
+}
+
 setup() {
-  [ $# -eq 4 ] || die "usage: fetch-backups.sh setup <folder> <server address> ssh-ed25519 <host key>"
+  [ $# -eq 4 ] || [ $# -eq 6 ] || die "usage: fetch-backups.sh setup $USAGE"
   matches "$1" '/[A-Za-z0-9_./ -]+' || die "the folder has to be a full path of plain characters"
   [ -d "$1" ] || die "$1 doesn't exist: make it first (on a Synology NAS a shared folder only you can open)"
   matches "$2" '[A-Za-z0-9.:-]+' || die "not an address: $2"
   [ "$3" = ssh-ed25519 ] && matches "$4" '[A-Za-z0-9+/=]{60,80}' || die "not an ssh-ed25519 host key"
+  # At least one day: a copy that was just fetched is never the one to go.
+  [ $# -eq 4 ] || matches "$5 $6" '[1-9][0-9]{0,3} (0|[1-9][0-9]{0,2})' || die "not a number of days (from 1) and of months (from 0): $5 $6"
   mkdir -p "$CONF_DIR"
   chmod 700 "$CONF_DIR"
   [ -f "$CONF_DIR/key" ] || ssh-keygen -q -t ed25519 -N '' -C fetch-backups -f "$CONF_DIR/key"
   printf '%s %s %s\n' "$2" "$3" "$4" > "$CONF_DIR/known_hosts"
   printf '%s\n' "$2" > "$CONF_DIR/server"
   printf '%s\n' "$1" > "$CONF_DIR/folder"
+  [ $# -eq 4 ] || printf '%s %s\n' "$5" "$6" > "$CONF_DIR/keep"
   : > "$1/$MARK"
   cp "$0" "$CONF_DIR/fetch-backups.sh.new"
   mv "$CONF_DIR/fetch-backups.sh.new" "$CONF_DIR/fetch-backups.sh"
-  say "Set up. Its public key, a line for server/authorized_keys.offsite:"
+  how_many
+  say "Set up. It keeps the newest $KEEP_DAYS copies, and the first of each month for $KEEP_MONTHS months."
+  say "Its public key, a line for server/authorized_keys.offsite:"
   say ""
   cat "$CONF_DIR/key.pub"
   say ""
@@ -120,6 +134,7 @@ prune() {
 if [ "${1:-}" = setup ]; then shift; setup "$@"; exit; fi
 
 [ -f "$CONF_DIR/folder" ] || die "not set up yet (fetch-backups.sh setup)"
+how_many
 SERVER=$(cat "$CONF_DIR/server")
 FOLDER=$(cat "$CONF_DIR/folder")
 [ -f "$FOLDER/$MARK" ] || die "$FOLDER isn't there (is its volume locked?)"
@@ -149,5 +164,5 @@ EOF
     done
     [ -z "$bad" ] || die "damaged:$bad"
     say "$n copies, all as they were fetched" ;;
-  *) die "usage: fetch-backups.sh [check | setup <folder> <server address> ssh-ed25519 <host key>]" ;;
+  *) die "usage: fetch-backups.sh [check | setup $USAGE]" ;;
 esac
